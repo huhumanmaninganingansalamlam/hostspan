@@ -22,7 +22,7 @@ import type { FilePatchToolInput } from "../tools/schemas.js";
 import { HostSpanError, asHostSpanError } from "../errors.js";
 import type { OperationsStore } from "../operations/store.js";
 import type { PolicyEvaluator } from "../policy/evaluator.js";
-import type { PatchTransactionStore } from "./patch-store.js";
+import { withSubmittedDiffs, type PatchTransactionStore } from "./patch-store.js";
 import type { TargetRegistry, TargetRuntime } from "../targets/registry.js";
 import { resolveTargetPath } from "../targets/path.js";
 import {
@@ -292,7 +292,7 @@ function prepareFiles(target: TargetRuntime, input: FilePatchToolInput, policy: 
   return prepared;
 }
 
-function resultFor(files: PreparedFile[], validators: ValidatorResult[], dryRun: boolean, state: "verified" | "unverified") {
+function buildPatchReceipt(files: PreparedFile[], validators: ValidatorResult[], dryRun: boolean, state: "verified" | "unverified") {
   return {
     state,
     dry_run: dryRun,
@@ -300,7 +300,6 @@ function resultFor(files: PreparedFile[], validators: ValidatorResult[], dryRun:
       path: file.path,
       before_sha256: file.before_sha256,
       after_sha256: file.after_sha256,
-      unified_diff: file.unified_diff,
     })),
     validators,
   };
@@ -320,7 +319,7 @@ export class FilePatchService {
     const resolution = this.options.operations.resolve(input.idempotency_key, "file_patch", input, input.target_id);
     if (resolution.kind === "replay") {
       if (resolution.error) throw resolution.error;
-      return (resolution.result as Record<string, unknown> | null) ?? { state: resolution.state };
+      return withSubmittedDiffs((resolution.result as Record<string, unknown> | null) ?? { state: resolution.state }, input.files);
     }
     if (resolution.kind === "unknown") return (resolution.result as Record<string, unknown> | null) ?? { state: resolution.state };
     if (resolution.kind === "join") return (resolution.result as Record<string, unknown> | null) ?? { state: resolution.state };
@@ -330,9 +329,9 @@ export class FilePatchService {
       const validators = runValidators(files, input.validators);
       const resultState = validators.some((item) => item.status === "unavailable") ? "unverified" : "verified";
       if (input.dry_run) {
-        const result = resultFor(files, validators, true, resultState);
-        this.options.operations.setState(input.idempotency_key, resultState, result);
-        return result;
+        const receipt = buildPatchReceipt(files, validators, true, resultState);
+        this.options.operations.setState(input.idempotency_key, resultState, receipt);
+        return withSubmittedDiffs(receipt, input.files);
       }
 
       const transactionId = `txn_${uuidv7().replaceAll("-", "")}`;
@@ -415,10 +414,10 @@ export class FilePatchService {
 
       journal.state = "verified";
       writeJsonAtomic(journalPath, journal);
-      const result = { ...resultFor(files, validators, false, resultState), transaction_id: transactionId };
-      this.options.transactions.setOutcome(transactionId, "verified", input.idempotency_key, resultState, result);
+      const receipt = { ...buildPatchReceipt(files, validators, false, resultState), transaction_id: transactionId };
+      this.options.transactions.setOutcome(transactionId, "verified", input.idempotency_key, resultState, receipt);
       if (removeTerminalJournal(journalPath)) this.options.transactions.clearJournalPath(transactionId);
-      return result;
+      return withSubmittedDiffs(receipt, input.files);
     } catch (error) {
       if (this.options.operations.getState(input.idempotency_key) === "accepted") {
         this.options.operations.setState(input.idempotency_key, "failed", undefined, asHostSpanError(error));

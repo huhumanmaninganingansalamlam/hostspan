@@ -16,6 +16,7 @@ import { openDatabase } from "../../src/state/database.js";
 import { OperationsRepo } from "../../src/state/operations-repo.js";
 import { TransactionsRepo } from "../../src/state/transactions-repo.js";
 import { TargetRegistry } from "../../src/targets/registry.js";
+import type { FilePatchToolInput } from "../../src/tools/schemas.js";
 
 const cleanup: string[] = [];
 
@@ -120,42 +121,58 @@ describe("hash-guarded patch transaction", () => {
     db.close();
   });
 
-  it("produces the same staged diff for dry-run and apply and verifies the after hash", () => {
-    const { root, data, target, service, transactions, operations, db } = fixture();
-    const before = "a\nb\n";
-    const patch = "@@ -1,2 +1,2 @@\n a\n-b\n+c\n";
-    writeFileSync(join(root, "a.txt"), before);
-    const dry = service.apply(target, {
-      idempotency_key: uuidv7(),
-      target_id: "test",
-      dry_run: true,
-      files: [{ path: "a.txt", expected_sha256: hash(before), unified_diff: patch }],
-      validators: ["git_diff_check"],
+  it("replays dry-run and apply after reopening the DB without storing the submitted diffs", () => {
+    const { root, data, config, target, service, transactions, operations, db } = fixture();
+    const files = ["b.txt", "a.txt"].map((path) => {
+      writeFileSync(join(root, path), "old\n");
+      return { path: `./${path}`, expected_sha256: hash("old\n"), unified_diff: `@@ -1 +1 @@\n-old\n+${path}\n` };
     });
-    expect(readFileSync(join(root, "a.txt"), "utf8")).toBe(before);
-    const key = uuidv7();
-    const applied = service.apply(target, {
-      idempotency_key: key,
-      target_id: "test",
-      dry_run: false,
-      files: [{ path: "a.txt", expected_sha256: hash(before), unified_diff: patch }],
-      validators: ["git_diff_check"],
-    });
-    expect((dry.files as Array<Record<string, unknown>>)[0]?.unified_diff).toBe((applied.files as Array<Record<string, unknown>>)[0]?.unified_diff);
-    expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("a\nc\n");
-    expect((applied.files as Array<Record<string, unknown>>)[0]?.after_sha256).toBe(hash("a\nc\n"));
-    expect(existsSync(join(data, "transactions", `${String(applied.transaction_id)}.json`))).toBe(false);
+    const dry: FilePatchToolInput = { target_id: "test", idempotency_key: uuidv7(), dry_run: true, files, validators: ["git_diff_check"] };
+    const apply = { ...dry, dry_run: false, idempotency_key: uuidv7() };
+    const preview = service.apply(target, dry);
+    expect(readFileSync(join(root, "b.txt"), "utf8")).toBe("old\n");
+    const applied = service.apply(target, apply);
+    expect(preview.files).toEqual(applied.files);
+    const hashes = ["b.txt", "a.txt"].map((path) => ({ path, before_sha256: hash("old\n"), after_sha256: hash(`${path}\n`) }));
+    expect(applied.files).toEqual(hashes.map((file, i) => ({ ...file, unified_diff: files[i]!.unified_diff })));
+    expect(applied.validators).toEqual([{ name: "git_diff_check", status: "passed" }]);
     expect(transactions.get(String(applied.transaction_id))?.state).toBe("verified");
-    expect(operations.get(key)?.state).toBe("verified");
+    expect(existsSync(join(data, "transactions", `${String(applied.transaction_id)}.json`))).toBe(false);
+    for (const [request, response] of [[dry, preview], [apply, applied]] as const) {
+      const row = operations.get(request.idempotency_key);
+      expect(JSON.parse(String(row?.result_json))).toEqual({ ...response, files: hashes });
+    }
+    db.close();
 
-    const replay = service.apply(target, {
-      idempotency_key: key,
-      target_id: "test",
-      dry_run: false,
-      files: [{ path: "a.txt", expected_sha256: hash(before), unified_diff: patch }],
-      validators: ["git_diff_check"],
-    });
-    expect(replay).toEqual(applied);
+    const reopened = openDatabase(join(data, "state.db"));
+    try {
+      const resumed = new FilePatchService({
+        data_dir: data, operations: new OperationsRepo(reopened), transactions: new TransactionsRepo(reopened), policy: new PolicyEvaluator(config),
+      });
+      expect(readFileSync(join(root, "b.txt"), "utf8")).toBe("b.txt\n");
+      writeFileSync(join(root, "b.txt"), "a later edit\n");
+      rmSync(join(root, "a.txt"));
+      expect(resumed.apply(target, dry)).toEqual(preview);
+      expect(resumed.apply(target, apply)).toEqual(applied);
+      expect(readFileSync(join(root, "b.txt"), "utf8")).toBe("a later edit\n");
+      expect(existsSync(join(root, "a.txt"))).toBe(false);
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it("preserves legacy full responses, journal recovery results and expired keys on replay", () => {
+    const { target, service, operations, db } = fixture();
+    const file = { path: "a.txt", expected_sha256: hash("old\n"), unified_diff: "@@ -1 +1 @@\n-old\n+new\n" };
+    const request: FilePatchToolInput = { target_id: "test", idempotency_key: uuidv7(), dry_run: false, files: [file], validators: [] };
+    operations.resolve(request.idempotency_key, "file_patch", request, "test");
+    const hashes = { path: "a.txt", before_sha256: file.expected_sha256, after_sha256: hash("new\n") };
+    const legacy = { state: "verified", dry_run: false, files: [{ ...hashes, unified_diff: file.unified_diff }], validators: [], transaction_id: "txn_old" };
+    const recovered = { state: "verified", recovered: true, files: [hashes], transaction_id: "txn_old" };
+    for (const result of [legacy, recovered, undefined]) {
+      operations.setState(request.idempotency_key, "verified", result);
+      expect(service.apply(target, request)).toEqual(result ?? { state: "verified" });
+    }
     db.close();
   });
 

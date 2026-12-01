@@ -77,6 +77,8 @@ Default budgets (unless an existing profile explicitly overrides them) include: 
 
 A daemon can shorten its completed response retention with `HOSTSPAN_COMPLETED_RESPONSE_DAYS` (a positive integer up to `retention.operation_result_days`). Process and patch detail keep the configured retention period. Expiration clears the response and error bodies while reserving the original key. Running and unresolved operations keep their recovery metadata. SQLite reuses freed pages.
 
+Completed file patches store paths, content hashes and validator results. An identical retry supplies the unified diffs for the response without reading or patching the files again.
+
 Source of truth: [config schema](../src/config/schema.ts) and [runtime retention](../src/runtime/retention-maintenance.ts). `SERVER_BUSY` is a real admission failure; do not weaken boundaries or treat it as completed work. `CURSOR_EXPIRED` means the requested byte position is no longer available; do not silently reset without surfacing loss.
 
 ## Optional desktop control and scope
