@@ -121,7 +121,7 @@ export class ProcessesRepo implements ProcessesStore {
     return this.db
       .prepare(
         `DELETE FROM processes
-         WHERE state NOT IN ('accepted','launching','running')
+         WHERE state IN ('succeeded','failed','timed_out','cancelled')
            AND ended_at IS NOT NULL
            AND ended_at < ?
            AND output_expires_at IS NOT NULL

@@ -25,6 +25,11 @@ export function createRetentionMaintenance({
 	audit: AuditRepo;
 	logger: HostSpanLogger;
 }): () => void {
+	const detailDays = config.retention.operation_result_days;
+	const override = process.env.HOSTSPAN_COMPLETED_RESPONSE_DAYS;
+	const responseDays = override === undefined ? detailDays : Number(override);
+	if (!Number.isSafeInteger(responseDays) || responseDays < 1 || responseDays > detailDays)
+		throw new Error("HOSTSPAN_COMPLETED_RESPONSE_DAYS must be a positive integer within operation_result_days");
 	const runRetentionMaintenance = () => {
 		const now = new Date().toISOString();
 		const removedPatchJournals = cleanupTerminalPatchJournals(transactions);
@@ -36,9 +41,7 @@ export function createRetentionMaintenance({
 		);
 		for (const processId of cleanup.evicted)
 			processes.expireOutput(processId, now);
-		const compactedOperationResults = operations.compactResultsOlderThan(
-			config.retention.operation_result_days,
-		);
+		const compactedOperationResults = operations.compactResultsOlderThan(responseDays);
 		const prunedProcessRows = processes.pruneTerminalMetadataOlderThan(
 			config.retention.operation_result_days,
 		);

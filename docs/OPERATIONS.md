@@ -75,6 +75,8 @@ The CLI list/poll path uses the authenticated local daemon channel, does not cre
 
 Default budgets (unless an existing profile explicitly overrides them) include: 128 inflight MCP requests; 8 concurrent searches plus 16 queued; one-second search queue timeout; 16 native processes/PTY sessions per target; completed output TTL up to 1,440 minutes; operation response compaction after 14 days; audit age 30 days with 500,000-event default cap; aggregate retained spool 1 GiB. These are limits, not promises of long-term output storage.
 
+A daemon can shorten its completed response retention with `HOSTSPAN_COMPLETED_RESPONSE_DAYS` (a positive integer up to `retention.operation_result_days`). Process and patch detail keep the configured retention period. Expiration clears the response and error bodies while reserving the original key. Running and unresolved operations keep their recovery metadata. SQLite reuses freed pages.
+
 Source of truth: [config schema](../src/config/schema.ts) and [runtime retention](../src/runtime/retention-maintenance.ts). `SERVER_BUSY` is a real admission failure; do not weaken boundaries or treat it as completed work. `CURSOR_EXPIRED` means the requested byte position is no longer available; do not silently reset without surfacing loss.
 
 ## Optional desktop control and scope

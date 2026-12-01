@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { v7 as uuidv7 } from "uuid";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRuntime, runtimeReadiness } from "../../src/runtime/create-runtime.js";
 import { runDoctor } from "../../src/diagnostics/doctor.js";
 import { runSmoke } from "../../src/cli/smoke.js";
@@ -57,6 +57,37 @@ function fixture() {
 }
 
 describe("HostSpan core acceptance", () => {
+  it("compacts completed responses separately from patch recovery details on activation", async () => {
+    const { configPath } = fixture();
+    vi.stubEnv("HOSTSPAN_COMPLETED_RESPONSE_DAYS", "7");
+    try {
+      const runtime = createRuntime(configPath, { deferActivation: true });
+      try {
+        for (const days of [6, 8, 15]) {
+          const key = uuidv7();
+          const timestamp = new Date(Date.now() - days * 86_400_000).toISOString();
+          runtime.operations.resolve(key, "file_patch", {}, "local");
+          runtime.transactions.create(String(days), key, "local", "");
+          runtime.transactions.setOutcome(String(days), "verified", key, "verified", { days });
+          runtime.db.prepare("UPDATE operations SET updated_at=? WHERE idempotency_key=?").run(timestamp, key);
+          runtime.db.prepare("UPDATE patch_transactions SET updated_at=? WHERE transaction_id=?").run(timestamp, String(days));
+        }
+        runtime.activate();
+        for (const days of [6, 8, 15]) {
+          const detail = runtime.transactions.get(String(days));
+          expect(Boolean(detail)).toBe(days < 14);
+          if (detail) expect(runtime.operations.resolve(detail.idempotency_key, "file_patch", {}, "local")).toMatchObject({
+            kind: "replay", result: days === 6 ? { days } : null,
+          });
+        }
+      } finally {
+        await runtime.close();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("serves the 2026-07-28 per-request HTTP protocol with the fixed toolset", async () => {
     const { configPath } = fixture();
     const runtime = createRuntime(configPath);
