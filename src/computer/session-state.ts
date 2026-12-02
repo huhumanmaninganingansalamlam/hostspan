@@ -88,7 +88,9 @@ export function buildDesktopStatus(
 		...(state.activity ? { activity: state.activity } : {}),
 		message: state.opening
 			? state.permission
-				? `Allow HostSpan in macOS ${state.permission === "screen_recording" ? "Screen Recording" : "Accessibility"} settings. Close computer to cancel waiting.`
+				? state.permission === "screen_recording"
+					? "Waiting for macOS Screen Recording access. When HostSpan is allowed in System Settings, observe this same session to recheck access."
+					: "Allow HostSpan in macOS Accessibility settings. Close computer to cancel waiting."
 				: state.backend === "native"
 					? "Connecting to this computer's logged-in desktop."
 					: "Select a screen and allow control in the desktop sharing dialog. You can close to cancel."
