@@ -5,7 +5,7 @@ import { startDaemon, stopDaemon } from "../daemon/control.js";
 import { runDoctor, type DoctorReport } from "../diagnostics/doctor.js";
 import {
 	runServiceCommand,
-	systemdServiceInstalled,
+	systemdServiceForProfile,
 } from "../services/systemd.js";
 
 export interface DesktopDaemonDependencies {
@@ -41,11 +41,11 @@ export function createDesktopDaemonController({
 		};
 	}
 
-	function checkedServiceAction(action: "start" | "stop") {
-		const result = runServiceCommand(action);
+	function checkedServiceAction(action: "start" | "stop", unit: string) {
+		const result = runServiceCommand(action, unit);
 		if (!result.ok)
 			throw new Error(
-				`systemctl --user ${action} hostspan.service failed: ${result.output || "unknown error"}`,
+				`systemctl --user ${action} ${unit} failed: ${result.output || "unknown error"}`,
 			);
 		return result;
 	}
@@ -54,12 +54,11 @@ export function createDesktopDaemonController({
 		action: "start" | "stop" | "restart",
 		startupTimeoutMs?: number,
 	) {
-		if (systemdServiceInstalled()) {
-			if (action === "start") return checkedServiceAction("start");
+		const unit = systemdServiceForProfile(getConfigPath());
+		if (unit) {
+			if (action === "start") return checkedServiceAction("start", unit);
 			await stopDaemon(getConfigPath());
-			return action === "stop"
-				? checkedServiceAction("stop")
-				: checkedServiceAction("start");
+			return checkedServiceAction(action === "stop" ? "stop" : "start", unit);
 		}
 		if (action === "restart") {
 			await stopDaemon(getConfigPath());

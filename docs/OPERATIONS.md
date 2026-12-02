@@ -18,6 +18,8 @@ hostspan doctor
 hostspan smoke --target local-app
 ```
 
+On Linux, `hostspan service status --config /path/to/config.yaml` selects the HostSpan systemd user service whose effective `serve --config` argument matches that path. Start, stop and restart use the same selection. With no explicit profile or `HOSTSPAN_CONFIG`, these CLI commands address `hostspan.service`. The desktop manager uses its selected profile.
+
 The selected local admin profile is under the user's configuration directory by default. `--config /path/to/config.yaml` or `HOSTSPAN_CONFIG` selects another file. Workspace add/remove and policy mutations are local administrative actions, **not MCP tools**. Changes to targets, policy, and saved screen-access settings require a deliberate daemon restart. An `exec` capability does not silently grant interactive `terminal`.
 
 Examples: [config](../examples/hostspan.example.yaml) and [policy](../examples/policy.example.yaml). Target `deny_globs` / `ignore_globs` use portable slash paths and `*`, `**`, `?`; unsupported shell-style escapes/globs are rejected. Native and PTY processes inherit the daemon's OS environment with caller `env` taking precedence. A headless service does not acquire the login desktop automatically.
