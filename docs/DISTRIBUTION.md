@@ -82,37 +82,42 @@ The `--platform`, `--arch`, and `--out-dir` overrides are for static package val
 
 `.github/workflows/ci.yml` runs the complete core gate and dependency audit on branch pushes and pull requests across Linux x64, Windows x64, macOS Apple Silicon, and macOS Intel. Pull requests additionally run fresh CLI package smoke, unpacked Electron packaging, and packaged-runtime smoke on all four platforms, so native package regressions fail before merge. Direct `dev` pushes additionally run Windows fresh-prefix CLI package smoke before release promotion; other branch pushes and desktop packaging retain their existing conditions. Pull-request installer jobs additionally build Windows x64 NSIS and macOS arm64/x64 DMGs and run installed-runtime smoke in `RUNNER_TEMP` without publishing. The release workflow builds and validates all release artifacts before publication, and tag pushes do not trigger ordinary CI.
 
-`.github/workflows/release.yml` runs on a `v*` tag or manual dispatch for an existing tag. It:
+## Release build and signing
 
-1. checks out the tagged revision;
-2. verifies that `v<package.json version>` exactly matches the tag and that the tagged commit is contained in `origin/main`;
-3. runs the full `pnpm check` release gate on Ubuntu and fresh-installed CLI workflow smoke on every native platform lane;
-4. builds Linux x64, Windows x64, macOS Apple Silicon, and macOS Intel artifacts on matching native GitHub runners;
-5. runs packaged CLI/SQLite/ripgrep/PTy/full-workflow smoke on each matching native runner and the Windows Job Object probe on Windows;
-6. silently installs the produced Windows NSIS artifact and mounts/copies the produced macOS DMG, then reruns the same runtime smoke against the installed artifact;
-7. packs the npm/CLI payload as `hostspan-<version>.tgz`;
-8. refuses to overwrite an existing GitHub Release, then uploads the user-facing packages only after those installed-artifact gates pass;
-9. generates `SHA256SUMS.txt`;
-10. marks tags containing `-` as prereleases; other version tags are stable releases.
+[The release build](../.github/workflows/release.yml) runs on a pushed version tag. To rebuild an unpublished tag, use `gh workflow run release.yml --ref vX.Y.Z`. The tag must match `package.json` and point to a commit on `main`. Update the package version, `src/version.ts` and [release notes](RELEASE.md) together. Keep published tags immutable.
 
-Create a release after the intended commit is on `main`. Replace `X.Y.Z` with the version in `package.json`:
+After the native build and installed-package checks pass, the workflow retains the nine packages and a sorted `SHA256SUMS.txt` as Actions artifacts for 14 days. Tagging ends here. A separate [publish workflow](../.github/workflows/publish.yml) on `main` verifies the signature and hashes against those exact artifacts before creating the GitHub Release. Expired artifacts require a fresh build and signature. Tags with a hyphen produce prereleases.
+
+### Configure the signing host once
+
+Use an existing private OpenBao deployment with an Ed25519 Transit key at `transit/keys/hostspan-release`. Keep it non-derived and non-exportable. The signing identity needs only `update` on `transit/sign/hostspan-release`. Keep the private key in Transit and authenticate the local `bao` CLI through the operator's normal OpenBao login. GitHub Actions needs no access to the private network or OpenBao credentials.
+
+Set the repository Actions variable `HOSTSPAN_RELEASE_PUBLIC_KEY` to the active key version's standard base64 `public_key` (32 bytes before encoding). Distribute its fingerprint independently. After rotation, update both the pin and the published fingerprint and retain old public keys for historical verification. A mismatched pin stops signing and publication.
+
+### Sign a successful build
+
+From a reviewed checkout with Node.js 22+, GitHub CLI and OpenBao CLI, fetch the current main and tag. Use the run ID printed in the release build summary.
 
 ```bash
-git tag vX.Y.Z
-git push origin vX.Y.Z
+git fetch origin main --tags
+node scripts/sign-release.mjs sign vX.Y.Z RUN_ID
 ```
 
-Do not move or reuse a published tag. The workflow also refuses to replace assets on an already-published release. Increment `package.json`, `src/version.ts`, and `docs/RELEASE.md` together before creating the next tag.
+`sign` downloads only the manifest, checks the run, local tag, main ancestry and exact filenames, then signs via Transit and verifies locally. It never requests publication. For an approved release run `node scripts/sign-release.mjs publish vX.Y.Z RUN_ID` directly. This signs, verifies and dispatches publication in one command. Check the publish run and GitHub Release for the result.
 
-## Signing status
+### Verify a download
 
-The current release workflow intentionally produces **unsigned** artifacts. Users may see Windows SmartScreen or macOS Gatekeeper warnings. Signing requires repository secrets and external certificates:
+Compare the fingerprint printed by the first command with the one obtained independently from the maintainer. The bundled public key alone cannot establish trust. Use OpenSSL 3 and GNU Coreutils. Verify the manifest signature before checking files. For a single download, confirm that its exact filename appears in the signed manifest and in the successful checksum output.
 
-- Windows Authenticode certificate/token;
-- Apple Developer ID Application certificate;
-- Apple notarization credentials.
+```bash
+openssl pkey -pubin -in hostspan-release.pem -outform DER | openssl dgst -sha256
+openssl pkeyutl -verify -pubin -inkey hostspan-release.pem -rawin -in SHA256SUMS.txt -sigfile SHA256SUMS.txt.sig
+sha256sum --check --ignore-missing --strict SHA256SUMS.txt
+```
 
-Signing credentials must never be committed to the repository. Add them as GitHub Actions secrets and keep unsigned local/package tests available so contributors without certificates can still verify packaging.
+### OS signing status
+
+Releases through v0.13.2 have no detached manifest signature from this workflow. The new signature covers the download hashes. Windows Authenticode, Apple Developer ID signing and notarization remain unconfigured. SmartScreen and Gatekeeper can still warn. Local builds and ordinary CI require no signing credentials.
 
 ## Platform scope
 

@@ -5,11 +5,6 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: Existing v-prefixed tag to package and publish
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -19,7 +14,7 @@ env:
   HOSTSPAN_BUILD_VARIANT: release
 
 concurrency:
-  group: desktop-release-${{ inputs.release_tag || github.ref_name }}
+  group: desktop-release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -28,18 +23,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Resolve release tag
-        id: release
-        shell: bash
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            echo "tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Require a version tag
+        run: '[[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]'
       - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.release.outputs.tag }}
           fetch-depth: 0
       - uses: pnpm/setup@v2
         with:
@@ -54,7 +41,7 @@ jobs:
       - name: Verify tag matches package version
         run: |
           expected="v$(node -p "require('./package.json').version")"
-          actual="${{ steps.release.outputs.tag }}"
+          actual="$GITHUB_REF_NAME"
           test "$actual" = "$expected" || { echo "Tag $actual does not match package version $expected"; exit 1; }
       - name: Verify tag is on main
         shell: bash
@@ -97,18 +84,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
-      - name: Resolve release tag
-        id: release
-        shell: bash
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            echo "tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ steps.release.outputs.tag }}
       - uses: pnpm/setup@v2
         with:
           version: 12.4.2
@@ -124,7 +100,7 @@ jobs:
         shell: bash
         run: |
           expected="v$(node -p "require('./package.json').version")"
-          actual="${{ steps.release.outputs.tag }}"
+          actual="$GITHUB_REF_NAME"
           test "$actual" = "$expected" || { echo "Tag $actual does not match package version $expected"; exit 1; }
       - name: Verify runner architecture
         shell: bash
@@ -192,18 +168,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Resolve release tag
-        id: release
-        shell: bash
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            echo "tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ steps.release.outputs.tag }}
       - uses: pnpm/setup@v2
         with:
           version: 12.4.2
@@ -230,62 +195,29 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  publish:
-    name: Publish GitHub Release
-    needs:
-      - build
-      - package-cli
+  checksums:
+    name: Prepare release checksums for OpenBao
+    needs: [build, package-cli]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: write
-      actions: read
     steps:
-      - name: Resolve release tag
-        id: release
-        shell: bash
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            echo "tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/download-artifact@v7
         with:
+          pattern: hostspan-*
           path: release-assets
           merge-multiple: true
-      - name: Generate checksums
+      - name: Hash all nine packages
         working-directory: release-assets
-        run: find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
-      - name: List release assets
-        working-directory: release-assets
-        run: ls -lah
-      - name: Refuse to overwrite an existing release
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          status="$(curl -sS -o /tmp/hostspan-release.json -w '%{http_code}' \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${{ steps.release.outputs.tag }}")"
-          if [[ "$status" == "200" ]]; then
-            echo "Release ${{ steps.release.outputs.tag }} already exists; published releases are immutable."
-            exit 1
-          fi
-          test "$status" = "404" || {
-            cat /tmp/hostspan-release.json
-            echo "Unexpected GitHub release lookup status: $status"
-            exit 1
-          }
-      - name: Publish release
-        uses: softprops/action-gh-release@v3
+          export LC_ALL=C
+          find . -maxdepth 1 -type f -printf '%f\0' | sort -z | xargs -0 -r sha256sum > ../SHA256SUMS.txt
+          test "$(wc -l < ../SHA256SUMS.txt)" -eq 9
+      - uses: actions/upload-artifact@v7
         with:
-          tag_name: ${{ steps.release.outputs.tag }}
-          name: HostSpan ${{ steps.release.outputs.tag }}
-          generate_release_notes: true
-          prerelease: ${{ contains(steps.release.outputs.tag, '-') }}
-          fail_on_unmatched_files: true
-          overwrite_files: false
-          files: release-assets/*
+          name: release-checksums
+          path: SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
+      - name: Show the signing command
+        run: echo "Run on the signing host after this build succeeds — node scripts/sign-release.mjs publish $GITHUB_REF_NAME $GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"

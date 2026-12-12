@@ -1,0 +1,94 @@
+name: Publish signed release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing v-prefixed tag
+        required: true
+        type: string
+      build_run:
+        description: Successful desktop-release run ID
+        required: true
+        type: string
+      signature:
+        description: Base64 Ed25519 signature of SHA256SUMS.txt
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: desktop-release-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TAG: ${{ inputs.release_tag }}
+      RUN_ID: ${{ inputs.build_run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the release build and tagged commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ && "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          test "$(git show "$commit:package.json" | jq -r '.version')" = "${TAG#v}"
+          git merge-base --is-ancestor "$commit" HEAD
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+            jq -e --arg tag "$TAG" --arg sha "$commit" '
+              .path == ".github/workflows/release.yml" and .conclusion == "success" and
+              (.event == "push" or .event == "workflow_dispatch") and
+              .head_branch == $tag and .head_sha == $sha'
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run }}
+          pattern: hostspan-*
+          path: release-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run }}
+          name: release-checksums
+          path: checksums
+      - name: Verify signature and match every package before publishing
+        working-directory: release-assets
+        shell: bash
+        env:
+          HOSTSPAN_RELEASE_PUBLIC_KEY: ${{ vars.HOSTSPAN_RELEASE_PUBLIC_KEY }}
+          RELEASE_SIGNATURE: ${{ inputs.signature }}
+        run: |
+          export LC_ALL=C
+          find . -maxdepth 1 -type f -printf '%f\0' | sort -z | xargs -0 -r sha256sum > ../actual.txt
+          cmp ../checksums/SHA256SUMS.txt ../actual.txt
+          cp ../actual.txt SHA256SUMS.txt
+          node ../scripts/sign-release.mjs verify "$TAG"
+      - name: Create the release with the verified assets
+        working-directory: release-assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          [[ "$status" == 404 ]] || { echo "Expected an unpublished tag, got HTTP $status"; exit 1; }
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --verify-tag --generate-notes --title "HostSpan $TAG" "${flags[@]}" -- \
+            HostSpan-* hostspan-*.tgz SHA256SUMS.txt SHA256SUMS.txt.sig hostspan-release.pem

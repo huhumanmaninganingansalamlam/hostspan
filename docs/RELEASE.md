@@ -4,6 +4,7 @@ Entries describe versioned behavior. Publication is established by the correspon
 
 ## Unreleased (dev)
 
+- Separate tagged builds from publication. Require an OpenBao Transit Ed25519 signature over the nine package checksums, verified against the pinned public key before publication. See [Distribution](DISTRIBUTION.md) for the signing command and OS signing limitations.
 - Omit desktop action hints for unsupported sessions, failed opens and callers without computer scope. Distinguish disabled, unsupported and closed sessions in the dashboard and CLI.
 
 ## 0.13.2
