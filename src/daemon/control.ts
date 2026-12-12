@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
+import { uptime } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { loadConfig } from "../config/loader.js";
 import { asHostSpanError, HostSpanError } from "../errors.js";
@@ -233,9 +234,17 @@ export async function requestDaemonProcessList(configPath: string, input: Proces
 }
 
 function readPidFile(path: string): number | null {
-  if (!existsSync(path)) return null;
-  const value = Number(readFileSync(path, "utf8").trim());
-  return Number.isInteger(value) && value > 0 ? value : null;
+  try {
+    // A PID from before this boot can now belong to an unrelated live process.
+    // Allow for whole-second uptime and filesystem timestamp resolution.
+    const bootMs = Date.now() - uptime() * 1000;
+    if (statSync(path).mtimeMs < bootMs - 2000) return null;
+    const value = Number(readFileSync(path, "utf8").trim());
+    return Number.isInteger(value) && value > 0 ? value : null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 export function pidAlive(pid: number | null): boolean {

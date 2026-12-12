@@ -4,6 +4,7 @@ Entries describe versioned behavior. Publication is established by the correspon
 
 ## 0.13.3
 
+- Ignore a previous boot’s daemon PID file when the OS has reassigned the number to another process. Keep shutdown tied to the authenticated control channel.
 - Recover a pending macOS Screen Recording grant during observation without changing the session ID. A denied request or an ended session stays closed to input.
 - Match service commands to the selected systemd profile, including separate private and loopback services.
 - Preserve completed file patch replay without storing the submitted diff in operation results. Allow shorter retention for completed results while preserving unresolved work.
