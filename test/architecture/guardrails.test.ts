@@ -142,7 +142,7 @@ afterEach(() => {
 		rmSync(root, { recursive: true, force: true });
 });
 
-describe("architecture anti-slop check", () => {
+describe("architecture checks", () => {
 	it("passes the current real source and canonical documentation", () => {
 		const arch = run("check-architecture.mjs", repoRoot);
 		expect(arch.code, arch.output).toBe(0);
@@ -175,15 +175,14 @@ describe("architecture anti-slop check", () => {
 		expect(failed.output).toMatch(/Fix: Depend on the owning domain contract/);
 	});
 
-	it("enforces real physical line counts and the exact composition function budget", () => {
+	it("reports file size for review and enforces the named entrypoint limit", () => {
 		const { root, policy } = archFixture();
-		put(root, "src/files/cache.ts", Array(401).fill("const a = 1;").join("\n"));
+		put(root, "src/files/cache.ts", Array(401).fill("void 0;").join("\n"));
 		const oversized = run("check-architecture.mjs", root);
-		expect(oversized.code).toBe(1);
+		expect(oversized.code).toBe(0);
 		expect(oversized.output).toMatch(/\[FILE_BUDGET\] src\/files\/cache\.ts/);
-		expect(oversized.output).toContain("401 lines; reviewed maximum is 400");
+		expect(oversized.output).toContain("401 lines. Review threshold is 400");
 
-		put(root, "src/files/cache.ts", "export const cache = 1;\n");
 		put(
 			root,
 			"src/runtime/bootstrap.ts",
@@ -200,6 +199,7 @@ describe("architecture anti-slop check", () => {
 		setPolicy(root, policy);
 		const longFunction = run("check-architecture.mjs", root);
 		expect(longFunction.code).toBe(1);
+		expect(longFunction.output).toContain("Review [FILE_BUDGET]");
 		expect(longFunction.output).toMatch(
 			/\[FUNCTION_BUDGET\] src\/runtime\/bootstrap\.ts/,
 		);

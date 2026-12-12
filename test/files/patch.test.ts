@@ -134,7 +134,7 @@ describe("hash-guarded patch transaction", () => {
     const applied = service.apply(target, apply);
     expect(preview.files).toEqual(applied.files);
     const hashes = ["b.txt", "a.txt"].map((path) => ({ path, before_sha256: hash("old\n"), after_sha256: hash(`${path}\n`) }));
-    expect(applied.files).toEqual(hashes.map((file, i) => ({ ...file, unified_diff: files[i]!.unified_diff })));
+    expect(applied.files).toEqual(files.map(({ unified_diff }, i) => ({ ...hashes[i], unified_diff })));
     expect(applied.validators).toEqual([{ name: "git_diff_check", status: "passed" }]);
     expect(transactions.get(String(applied.transaction_id))?.state).toBe("verified");
     expect(existsSync(join(data, "transactions", `${String(applied.transaction_id)}.json`))).toBe(false);

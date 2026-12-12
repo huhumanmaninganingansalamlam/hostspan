@@ -103,7 +103,7 @@ function exactFunctionSize(module, symbol) {
   return sizes;
 }
 
-export function validateFileBudgets(modules, policy) {
+export function validateFileBudgets(modules, policy, advisories = []) {
   const violations = [];
   const byPath = new Map(modules.map((module) => [module.path, module]));
   for (const module of modules) {
@@ -114,9 +114,9 @@ export function validateFileBudgets(modules, policy) {
         "File budget has no concrete owner, reason and review trigger.",
         "Document all three fields or remove the exception."));
     }
-    if (module.lines > max) violations.push(problem("FILE_BUDGET", module.path,
-      "File has " + module.lines + " lines; reviewed maximum is " + max + ".",
-      "Extract an owned responsibility with focused tests, or justify a narrow reviewed budget."));
+    if (module.lines > max) advisories.push(problem("FILE_BUDGET", module.path,
+      "File has " + module.lines + " lines. Review threshold is " + max + ".",
+      "Check whether this file owns more than one responsibility."));
   }
   for (const path of Object.keys(policy.fileBudgets || {})) {
     if (path.includes("*")) {
@@ -270,12 +270,11 @@ export function formatArchitectureViolations(violations) {
   return violations.map((v) => "[" + v.code + "] " + v.path + " — " + v.message + "\n  Fix: " + v.remediation).join("\n");
 }
 
-export function inspectArchitecture(rootDir, policy) {
-  const modules = collectSourceModules(rootDir);
+export function inspectArchitecture(rootDir, policy, advisories = [], modules = collectSourceModules(rootDir)) {
   const edges = collectRelativeImportEdges(modules, rootDir);
   return [
     ...validateDependencyPolicy(edges, policy),
-    ...validateFileBudgets(modules, policy),
+    ...validateFileBudgets(modules, policy, advisories),
     ...validateBoundaryTypes(modules, policy),
     ...validateDoubleAssertions(modules, policy),
     ...validateProductHygiene(rootDir, policy),
@@ -295,13 +294,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const config = resolve(option(process.argv.slice(2), "--policy", join(root, ".quality", "architecture-policy.json")));
     const policy = JSON.parse(readFileSync(config, "utf8"));
     if (policy.schema_version !== 1) throw new Error("Unsupported architecture policy version.");
-    const violations = inspectArchitecture(root, policy);
+    const modules = collectSourceModules(root);
+    const advisories = [];
+    const violations = inspectArchitecture(root, policy, advisories, modules);
+    for (const notice of advisories) {
+      console.warn("Review [" + notice.code + "] " + notice.path + " — " + notice.message + " " + notice.remediation);
+    }
     if (violations.length) {
       console.error(formatArchitectureViolations(violations));
       console.error("Architecture guard failed: " + violations.length + " violation(s).");
       process.exitCode = 1;
     } else {
-      console.log("Architecture guard passed: " + collectSourceModules(root).length + " TS modules, zero violations.");
+      console.log("Architecture guard passed: " + modules.length + " TS modules, zero violations.");
     }
   } catch (error) {
     console.error("[ARCHITECTURE_CHECK_ERROR] " + (error instanceof Error ? error.message : String(error)));

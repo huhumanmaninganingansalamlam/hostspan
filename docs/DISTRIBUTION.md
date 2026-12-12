@@ -90,9 +90,9 @@ After the native build and installed-package checks pass, the workflow retains t
 
 ### Configure the signing host once
 
-Use an existing private OpenBao deployment with an Ed25519 Transit key at `transit/keys/hostspan-release`. Keep it non-derived and non-exportable. The signing identity needs only `update` on `transit/sign/hostspan-release`. Keep the private key in Transit and authenticate the local `bao` CLI through the operator's normal OpenBao login. GitHub Actions needs no access to the private network or OpenBao credentials.
+Use an existing private OpenBao deployment with an Ed25519 Transit key at `transit/keys/hostspan-release`. Keep it non-derived and non-exportable. The signing identity needs only `update` on `transit/sign/hostspan-release`. Set `BAO_ADDR` and, for a namespaced mount, `BAO_NAMESPACE` on the signing host. Keep the private key in Transit and authenticate the local `bao` CLI through the operator's normal OpenBao login. GitHub Actions needs no access to the private network or OpenBao credentials.
 
-Set the repository Actions variable `HOSTSPAN_RELEASE_PUBLIC_KEY` to the active key version's standard base64 `public_key` (32 bytes before encoding). Distribute its fingerprint independently. After rotation, update both the pin and the published fingerprint and retain old public keys for historical verification. A mismatched pin stops signing and publication.
+Set the repository Actions variable `HOSTSPAN_RELEASE_PUBLIC_KEY` to the active key version's standard base64 `public_key` (32 bytes before encoding). Compare the SHA-256 fingerprint of the public key (SPKI DER) with a copy distributed independently by the maintainer. After rotation, update both the pin and the published fingerprint and retain old public keys for historical verification. A mismatched pin stops signing and publication.
 
 ### Sign a successful build
 

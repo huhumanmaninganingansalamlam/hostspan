@@ -1,6 +1,6 @@
 # HostSpan MCP v4 contract design
 
-**PROPOSAL — NOT SHIPPED.** This document describes a possible future `hostspan-v4` contract; it does **not** describe the current 0.13.2 / `hostspan-v3.5` implementation. See [current architecture](ARCHITECTURE.md) and the [shipped registry](../src/mcp/registry.ts).
+**PROPOSAL — NOT SHIPPED.** This document describes a possible future `hostspan-v4` contract; it does **not** describe the current 0.13.3 / `hostspan-v3.5` implementation. See [current architecture](ARCHITECTURE.md) and the [shipped registry](../src/mcp/registry.ts).
 
 ## Goals
 
