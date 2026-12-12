@@ -13,6 +13,7 @@ export type DesktopSessionPhase =
 
 export interface DesktopSessionState {
 	backend: "native" | "wayland-portal";
+	supportedSession: boolean;
 	sessionId: string | undefined;
 	sessionCreatedAt: string | undefined;
 	observationId: string | undefined;
@@ -39,7 +40,7 @@ export interface DesktopTargetMetadata {
 export interface DesktopStatus extends Partial<DesktopTargetMetadata> {
 	state: DesktopSessionPhase;
 	message: string;
-	next_action: {
+	next_action?: {
 		tool: "computer";
 		arguments: { action: "open" | "observe"; session_id?: string };
 	};
@@ -63,11 +64,15 @@ export function buildDesktopStatus(
 			state: state.openError ? "failed" : "closed",
 			message: state.openError
 				? `Desktop connection failed: ${state.openError.message}`
-				: "Desktop control is closed.",
+				: state.supportedSession
+					? "Desktop control is closed."
+					: "This daemon has no supported desktop session. Use file or process tools for non-GUI work.",
 			...(state.openError instanceof HostSpanError
 				? { error_details: state.openError.details }
 				: {}),
-			next_action: { tool: "computer", arguments: { action: "open" } },
+			...(state.supportedSession && !state.openError
+				? { next_action: { tool: "computer" as const, arguments: { action: "open" as const } } }
+				: {}),
 		};
 	return {
 		...desktopTarget,
@@ -88,7 +93,9 @@ export function buildDesktopStatus(
 		...(state.activity ? { activity: state.activity } : {}),
 		message: state.opening
 			? state.permission
-				? `Allow HostSpan in macOS ${state.permission === "screen_recording" ? "Screen Recording" : "Accessibility"} settings. Close computer to cancel waiting.`
+				? state.permission === "screen_recording"
+					? "Waiting for macOS Screen Recording access. When HostSpan is allowed in System Settings, observe this same session to recheck access."
+					: "Allow HostSpan in macOS Accessibility settings. Close computer to cancel waiting."
 				: state.backend === "native"
 					? "Connecting to this computer's logged-in desktop."
 					: "Select a screen and allow control in the desktop sharing dialog. You can close to cancel."

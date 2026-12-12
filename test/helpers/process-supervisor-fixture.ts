@@ -62,15 +62,26 @@ export async function pollProcessUntilTerminal(
 		state: "running",
 		process_id: processId,
 	};
+	// Unread bytes return immediately. Polling from zero again can starve the
+	// child's close event while its first output is already available.
+	let stdoutCursor = 0;
+	let stderrCursor = 0;
+	let stdout = "";
+	let stderr = "";
 	while (Date.now() < deadline) {
 		current = await supervisor.poll({
 			process_id: processId,
-			stdout_cursor: 0,
-			stderr_cursor: 0,
+			stdout_cursor: stdoutCursor,
+			stderr_cursor: stderrCursor,
 			wait_ms: 500,
 			max_bytes: 1024,
 		});
-		if (terminal.has(String(current.state))) return current;
+		stdout += current.stdout;
+		stderr += current.stderr;
+		stdoutCursor = Number(current.next_stdout_cursor);
+		stderrCursor = Number(current.next_stderr_cursor);
+		if (terminal.has(String(current.state)) && !current.has_more_output)
+			return { ...current, stdout, stderr };
 	}
 	throw new Error(
 		`process ${processId} did not reach a terminal state within ${timeoutMs}ms; last=${String(current.state)}`,

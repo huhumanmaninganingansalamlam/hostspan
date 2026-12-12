@@ -70,7 +70,7 @@ export class OperationsRepo implements OperationsStore {
         `UPDATE operations
          SET result_json=NULL,error_json=NULL
          WHERE updated_at < ?
-           AND state NOT IN ('accepted','launching','running','prepared','committing')
+           AND state IN ('succeeded','failed','cancelled','timed_out','verified','unverified','rolled_back','completed')
            AND (result_json IS NOT NULL OR error_json IS NOT NULL)`,
       )
       .run(cutoff).changes;

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { v7 as uuidv7 } from "uuid";
 import type { OAuthTokenResponse } from "../../src/auth/oauth-service.js";
 import { HostSpanError } from "../../src/errors.js";
@@ -26,6 +26,31 @@ afterEach(async () => {
 });
 
 describe("OAuth tool scope boundaries", () => {
+	it.skipIf(process.platform !== "linux")("only suggests desktop actions to a caller with computer scope", async () => {
+		const { runtime, approvalSecret } = oauthTests.createOAuthScopeRuntime({ computer: true });
+		const oauth = runtime.oauth;
+		if (!oauth) throw new Error("OAuth runtime was not initialized.");
+		const app = oauthTests.createOAuthTestApp(runtime, [], undefined, runtime.handlers);
+		const status = async (scope: string) => {
+			const grant = issueOAuthToken(oauth, approvalSecret, scope);
+			const body = await callOAuthMcpTool(app, grant.token.access_token, "system_status", {});
+			return body.result?.structuredContent;
+		};
+		vi.stubEnv("XDG_SESSION_TYPE", "wayland");
+		try {
+			const read = await status("hostspan.read");
+			expect(read).toMatchObject({ backends: { computer: {
+				state: "closed", supported_session: true, message: expect.stringContaining("lacks hostspan.computer"),
+			} } });
+			expect(read).not.toHaveProperty("backends.computer.next_action");
+			expect(await status("hostspan.read hostspan.computer")).toHaveProperty(
+				"backends.computer.next_action.arguments.action", "open",
+			);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("defaults new grants to read and only allows refresh to preserve or narrow authority", async () => {
 		const { runtime, approvalSecret } = oauthTests.createOAuthScopeRuntime();
 		const oauth = runtime.oauth;

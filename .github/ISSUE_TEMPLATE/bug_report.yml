@@ -12,7 +12,7 @@ body:
     attributes:
       label: HostSpan version and build identity (when available)
       description: From hostspan --version --verbose or system_status.
-      placeholder: "0.13.2, development build_id: ..."
+      placeholder: "0.13.3, development build_id: ..."
     validations:
       required: false
   - type: input

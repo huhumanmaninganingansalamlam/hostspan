@@ -1,15 +1,14 @@
 # Contributing to HostSpan
 
-HostSpan is a terminal-first MCP execution gateway. Current package `0.13.2` advertises 12 tools under `hostspan-v3.5`; `v3.3` and `v3.4` describe historical releases, not the current registry. The [architecture map](docs/ARCHITECTURE.md), [agent navigation](AGENTS.md) and source/tests are the current technical references.
+HostSpan is a terminal-first MCP execution gateway. Current package `0.13.3` advertises 12 tools under `hostspan-v3.5`; `v3.3` and `v3.4` describe historical releases, not the current registry. The [architecture map](docs/ARCHITECTURE.md), [agent navigation](AGENTS.md) and source/tests are the current technical references.
 
 Report vulnerabilities privately following [SECURITY.md](SECURITY.md). For public bugs, include the observed and expected result, reproduction steps, OS/runtime, version/build and a sanitized error/request ID **when available**; never paste tokens, private files, raw process output or unreviewed support bundles. Public GitHub issues cover user bugs and features. Internal implementation Tasks are tracked by the workspace repoctl records, not by a second GitHub Task issue template.
 
 ## Branch and release model
 
-- `main` is the last qualified release baseline, not a feature-development branch. Changes are promoted through pull requests after the candidate satisfies the current CI matrix, installer/CLI smoke, dependency audit, security/recovery review and release notes. Use **squash merge** for coherent history; do not bypass required checks or directly push/force-push/delete `main`.
-- `dev` integrates reviewed work. Small changes may follow the existing **non-force direct integration** flow; focused topic branches and PRs are welcome. Never force-push or rewrite collaborators' `dev` history. Do not impose `main`-style PR-only gates on `dev` without a tested replacement.
-- Release tags must match a new `package.json` version, point to a commit on `main`, and must not overwrite an existing release. [Distribution](docs/DISTRIBUTION.md) covers unsigned builds, OS signing and notarization; [Release notes](docs/RELEASE.md) owns historical qualification.
-- A solo maintainer need not manufacture another review approval; **passing automated checks and concrete verification evidence** matter more than an empty checkbox.
+- Integrate reviewed changes on `dev` by pull request or fast-forward push. Preserve collaborators' history.
+- Promote a tested candidate to `main` by squash-merging a pull request after the required checks pass. Include release notes, compatibility considerations and verification results.
+- Tag a new version on `main` matching `package.json`. Keep published tags immutable. [Distribution](docs/DISTRIBUTION.md) covers signing and publishing. [Release notes](docs/RELEASE.md) describe each version.
 
 ## Local setup and verification
 

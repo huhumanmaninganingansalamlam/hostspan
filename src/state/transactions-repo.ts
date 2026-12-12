@@ -46,7 +46,7 @@ export class TransactionsRepo implements PatchTransactionStore {
   terminalJournals(): Array<{ transaction_id: string; journal_path: string }> {
     return this.db
       .prepare(
-        "SELECT transaction_id,journal_path FROM patch_transactions WHERE state NOT IN ('prepared','committing') ORDER BY updated_at",
+        "SELECT transaction_id,journal_path FROM patch_transactions WHERE state IN ('verified','rolled_back') ORDER BY updated_at",
       )
       .all() as Array<{ transaction_id: string; journal_path: string }>;
   }
@@ -60,7 +60,7 @@ export class TransactionsRepo implements PatchTransactionStore {
     return this.db
       .prepare(
         `DELETE FROM patch_transactions
-         WHERE state NOT IN ('prepared','committing')
+         WHERE state IN ('verified','rolled_back')
            AND updated_at < ?
            AND journal_path=''
            AND EXISTS (

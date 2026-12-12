@@ -124,8 +124,12 @@ export function createRuntimeToolHandlers({
 	// Desktop tray status travels through the authenticated local daemon-control
 	// socket. It is not a caller's MCP tool invocation and must not create
 	// audit rows, append logs, or re-probe expensive backend readiness.
-	const computerBackendStatus = (): DesktopComputerBackendStatus => {
+	const computerBackendStatus = (canControl = true): DesktopComputerBackendStatus => {
 		const current = computer?.status();
+		if (current && !canControl) {
+			delete current.next_action;
+			current.message = "This connection lacks hostspan.computer. Use file or process tools for non-GUI work.";
+		}
 		return {
 			name: config.computer?.backend ?? desktopBackend(),
 			configured: Boolean(computer),
@@ -133,7 +137,7 @@ export function createRuntimeToolHandlers({
 				? { session_activity: computerSession }
 				: {}),
 			project_attribution: "unavailable",
-			supported_session: supportedDesktopSession(),
+			supported_session: supportedDesktopSession(config.computer?.backend),
 			scope: "daemon_desktop",
 			display_selection:
 				config.computer?.backend === "native"
@@ -144,7 +148,7 @@ export function createRuntimeToolHandlers({
 			...(current ?? {
 				state: "disabled",
 				message:
-					"Desktop control is off. Use hostspan computer enable to configure it.",
+					"Screen access is off on this daemon. Use file or process tools for non-GUI work.",
 			}),
 		};
 	};
@@ -163,7 +167,7 @@ export function createRuntimeToolHandlers({
 					if (!computer)
 						throw new HostSpanError(
 							"SCOPE_DENIED",
-							"Desktop control is off. Run hostspan computer enable with the intended --config, then explicitly restart that daemon to apply it.",
+							"Screen access is off on this daemon. Do not retry computer while it is disabled.",
 						);
 					const result = await computer.run(input);
 					const sessionId = computer.status().session_id;
@@ -190,7 +194,7 @@ export function createRuntimeToolHandlers({
 				},
 				caller,
 			),
-		system_status: (_input: SystemStatusInput, requestId: string) =>
+		system_status: (_input: SystemStatusInput, requestId: string, canControl = true) =>
 			traced("system_status", {}, requestId, () => {
 				const searchReady = searchBackendReady();
 				const terminalReady = config.terminal ? terminalBackendReady() : true;
@@ -221,7 +225,7 @@ export function createRuntimeToolHandlers({
 							ready: terminalReady,
 							configured: Boolean(config.terminal),
 						},
-						computer: computerBackendStatus(),
+						computer: computerBackendStatus(canControl),
 						search_concurrency: searchLimiter.snapshot(),
 					},
 					active_process_count: processes.activeCount(),

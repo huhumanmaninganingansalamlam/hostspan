@@ -6,6 +6,7 @@ import type { InteractiveSessionManager } from "../../src/processes/interactive-
 import { processGroupAlive } from "../../src/processes/recovery.js";
 import {
 	ProcessSupervisorTestContext,
+	pollProcessUntilTerminal,
 	processStartInput,
 } from "../helpers/process-supervisor-fixture.js";
 
@@ -314,7 +315,7 @@ describe("process supervisor admission and termination", () => {
 		);
 		expect(timed.state).toBe("timed_out");
 
-		const capped = await supervisor.start(
+		let capped = await supervisor.start(
 			processStartInput({
 				argv: [
 					"node",
@@ -328,7 +329,21 @@ describe("process supervisor admission and termination", () => {
 			}),
 			"req_cap",
 		);
+		if (capped.state === "running") {
+			const processId = String(capped.process_id);
+			await pollProcessUntilTerminal(supervisor, processId);
+			// Drop counts are relative to the requested cursor. Check the same first
+			// page as start() after the child has finished writing.
+			capped = await supervisor.poll({
+				process_id: processId,
+				stdout_cursor: 0,
+				stderr_cursor: 0,
+				wait_ms: 0,
+				max_bytes: 16,
+			});
+		}
 		expect(capped.state).toBe("succeeded");
+		expect(capped.exit_code).toBe(0);
 		expect(capped.deadline_at).toBeNull();
 		expect(readFileSync(join(targetRoot, "done"), "utf8")).toBe("ok");
 		expect(capped.output_budget).toEqual({
@@ -338,6 +353,7 @@ describe("process supervisor admission and termination", () => {
 			remaining_bytes: 0,
 		});
 		expect(capped.stdout).toBe("01234567");
+		expect(capped.next_stdout_cursor).toBe(9_880);
 		expect(capped.stdout_dropped_bytes).toBe(9_872);
 		expect(capped.stdout_earliest_cursor).toBe(9_872);
 	});

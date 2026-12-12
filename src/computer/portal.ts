@@ -3,7 +3,7 @@ export { ComputerInputSchema } from "./input-schema.js";
 export type { ComputerInput } from "./input-schema.js";
 import { buildDesktopStatus, type DesktopStatus, type DesktopTargetMetadata } from "./session-state.js";
 import { parseDesktopWorkerReply, mapDesktopWorkerError, parseDesktopWorkerCommand, type PendingDesktopRequest, type DesktopWorkerResult } from "./worker-protocol.js";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
@@ -14,8 +14,8 @@ export function desktopBackend(): "wayland-portal" | "native" {
   return process.platform === "darwin" || process.platform === "win32" ? "native" : "wayland-portal";
 }
 
-export function supportedDesktopSession(): boolean {
-  return desktopBackend() === "native" || process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland";
+export function supportedDesktopSession(backend = desktopBackend()): boolean {
+  return backend === desktopBackend() && (backend === "native" || (process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland"));
 }
 
 /** One interactive desktop has one pointer/focus; requests never overlap. */
@@ -33,6 +33,7 @@ export class PortalDesktop {
   private busy = false;
   private displayId: string | undefined;
   private permission: "screen_recording" | "accessibility" | undefined;
+  private nextScreenPermissionCheck = 0;
   private sessionCreatedAt: string | undefined;
   private activity: "viewing" | "controlling" | undefined;
 
@@ -48,8 +49,9 @@ export class PortalDesktop {
   }
 
   status(): DesktopStatus {
-    return buildDesktopStatus({
+    const status = buildDesktopStatus({
       backend: this.backend,
+      supportedSession: supportedDesktopSession(this.backend),
       sessionId: this.sessionId,
       sessionCreatedAt: this.sessionCreatedAt,
       observationId: this.observationId,
@@ -62,25 +64,29 @@ export class PortalDesktop {
       observing: Boolean(this.observing),
       activity: this.activity,
     }, this.desktopTarget());
+    if (status.required_os_permission === "screen_recording") {
+      status.retry_after_ms = Math.max(status.retry_after_ms ?? 0, Math.ceil(this.nextScreenPermissionCheck - performance.now()));
+    }
+    return status;
   }
 
-  private start(): void {
+  private start(screenRecordingAlreadyRequested: boolean): void {
     if (this.child) return;
-    if (this.backend === "wayland-portal" && (process.platform !== "linux" || process.env.XDG_SESSION_TYPE !== "wayland")) {
-      throw new HostSpanError("POLICY_UNENFORCEABLE", "This desktop backend requires a logged-in Linux Wayland session.");
+    if (!supportedDesktopSession(this.backend)) {
+      throw new HostSpanError("POLICY_UNENFORCEABLE", this.backend === "wayland-portal"
+        ? "This desktop backend requires a logged-in Linux Wayland session."
+        : "Native desktop control requires macOS or Windows.");
     }
     const asset = this.backend === "wayland-portal" ? "portal-worker.py"
       : process.platform === "darwin" ? "native-macos" : "native-windows.ps1";
     const helper = fileURLToPath(new URL(`./${asset}`, import.meta.url)).replace(/([/\\])app\.asar([/\\])/, "$1app.asar.unpacked$2");
-    if (this.backend === "native" && !["darwin", "win32"].includes(process.platform)) {
-      throw new HostSpanError("POLICY_UNENFORCEABLE", "Native desktop control requires macOS or Windows.");
-    }
     if (this.backend === "native" && !existsSync(helper)) {
       throw new HostSpanError("TARGET_NOT_READY", "Native desktop helper is missing. Use the matching HostSpan desktop package.");
     }
     const executable = this.backend === "wayland-portal" ? "/usr/bin/python3" : process.platform === "darwin" ? helper : "powershell.exe";
     const args = this.backend === "wayland-portal" ? ["-I", helper]
-      : process.platform === "darwin" ? [] : ["-NoProfile", "-Sta", "-File", helper];
+      : process.platform === "darwin" ? (screenRecordingAlreadyRequested ? ["--screen-recording-already-requested"] : [])
+      : ["-NoProfile", "-Sta", "-File", helper];
     const child = spawn(executable, args, {
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -107,7 +113,7 @@ export class PortalDesktop {
             continue;
           }
           if (reply.kind === "closed") {
-            this.fail(new Error("Desktop sharing ended. Open computer again to select a screen."));
+            this.fail(new Error("Desktop sharing ended."));
             return;
           }
           const pending = this.pending.get(reply.id);
@@ -122,14 +128,21 @@ export class PortalDesktop {
     });
     child.on("error", (error) => { if (this.child === child) this.fail(error); });
     child.on("exit", () => {
-      if (this.child === child) this.fail(new Error("Desktop worker exited; session must be opened again"));
+      if (this.child === child) this.fail(new Error("Desktop worker exited."));
     });
     child.stdin.on("error", (error) => { if (this.child === child) this.fail(error); });
   }
 
-  private fail(error: Error): void {
+  private stopWorker(error: Error): void {
     const child = this.child;
     this.child = undefined;
+    for (const pending of this.pending.values()) pending.reject(error);
+    this.pending.clear();
+    child?.kill();
+  }
+
+  private fail(error: Error): void {
+    this.stopWorker(error);
     this.openError = error;
     this.captureError = undefined;
     this.sessionId = this.observationId = this.size = this.pipewireNodeId = undefined;
@@ -137,15 +150,12 @@ export class PortalDesktop {
     this.sessionCreatedAt = undefined;
     this.opening = undefined;
     this.activity = undefined;
-    for (const pending of this.pending.values()) pending.reject(error);
-    this.pending.clear();
+    this.nextScreenPermissionCheck = 0;
     this.observing = undefined;
-    // This process owns only its worker. Disconnecting its D-Bus connection revokes the portal session.
-    child?.kill();
   }
 
-  private call(command: ComputerInput | { action: "open" | "observe" | "close" }): Promise<DesktopWorkerResult> {
-    this.start();
+  private call(command: ComputerInput | { action: "open" | "observe" | "close" }, screenRecordingAlreadyRequested = false): Promise<DesktopWorkerResult> {
+    this.start(screenRecordingAlreadyRequested);
     const child = this.child;
     if (!child) throw new Error("Desktop worker did not start");
     return new Promise((resolve, reject) => {
@@ -162,6 +172,49 @@ export class PortalDesktop {
       const workerCommand = parseDesktopWorkerCommand({ ...command, id });
       child.stdin.write(`${JSON.stringify(workerCommand)}\n`);
     });
+  }
+
+  private openWorker(screenRecordingAlreadyRequested = false): void {
+    try {
+      const opening = this.call({ action: "open" }, screenRecordingAlreadyRequested);
+      this.opening = opening;
+      void opening.then((result) => {
+        if (this.opening !== opening) return;
+        if (typeof result.pipewire_node_id === "number" && Number.isSafeInteger(result.pipewire_node_id) && result.pipewire_node_id >= 0) this.pipewireNodeId = result.pipewire_node_id;
+        if (typeof result.display_id === "string") this.displayId = result.display_id;
+        this.permission = undefined;
+        this.opening = undefined;
+      }, (error: unknown) => {
+        if (this.opening === opening) this.fail(error instanceof Error ? error : new Error("Desktop open failed"));
+      });
+    } catch (error) {
+      this.fail(error instanceof Error ? error : new Error("Desktop open failed"));
+      throw error;
+    }
+  }
+
+  private async refreshMacScreenPermission(): Promise<void> {
+    const worker = this.child;
+    const opening = this.opening;
+    const now = performance.now();
+    if (!worker || !opening || this.permission !== "screen_recording" || now < this.nextScreenPermissionCheck) return;
+    this.nextScreenPermissionCheck = now + 5_000;
+    // Sonoma can keep returning the launch-time denial in the waiting process.
+    // The same executable checks current OS authority without opening Settings.
+    const permission = await new Promise<string | undefined>((resolve) => {
+      execFile(worker.spawnfile, ["--preflight-screen-recording"], { timeout: 3_000, maxBuffer: 4096, encoding: "utf8" }, (error, stdout) => {
+        resolve(error ? undefined : stdout.trim());
+      });
+    });
+    if (this.child !== worker || this.opening !== opening || this.permission !== "screen_recording" || permission === "pending") return;
+    if (permission !== "granted") {
+      throw new HostSpanError("TARGET_NOT_READY", "Could not check macOS Screen Recording access. Observe this session again.", true,
+        { reason: "macos_screen_permission_check_failed" });
+    }
+    this.opening = undefined;
+    this.permission = undefined;
+    this.stopWorker(new Error("Screen Recording granted after this worker started"));
+    this.openWorker(true);
   }
 
   private async observe(): Promise<Record<string, unknown>> {
@@ -215,28 +268,10 @@ export class PortalDesktop {
         if (this.sessionId) return { ...this.status() };
         this.openError = undefined;
         this.captureError = undefined;
-        const sessionId = randomUUID();
-        this.sessionId = sessionId;
+        this.sessionId = randomUUID();
         this.sessionCreatedAt = new Date().toISOString();
-        try {
-          const opening = this.call({ action: "open" });
-          this.opening = opening;
-          void opening.then((result) => {
-            if (this.sessionId !== sessionId) return;
-            if (typeof result.pipewire_node_id === "number" && Number.isSafeInteger(result.pipewire_node_id) && result.pipewire_node_id >= 0) this.pipewireNodeId = result.pipewire_node_id;
-            if (typeof result.display_id === "string") this.displayId = result.display_id;
-            this.permission = undefined;
-            this.opening = undefined;
-          }, (error: unknown) => {
-            if (this.sessionId !== sessionId) return;
-            this.fail(error instanceof Error ? error : new Error("Desktop open failed"));
-          });
-          // Human consent must not occupy a long MCP request.
-          return { ...this.status(), observation_required: true };
-        } catch (error) {
-          this.fail(error instanceof Error ? error : new Error("Desktop open failed"));
-          throw error;
-        }
+        this.openWorker();
+        return { ...this.status(), observation_required: true };
       }
       // Resolve existing mutation keys before requiring a live session: reconnect must never replay input.
       if ("idempotency_key" in input && this.operations.getState(input.idempotency_key)) {
@@ -251,17 +286,20 @@ export class PortalDesktop {
           message: "Input delivery is uncertain. Inspect the screen before deciding whether another action is needed; do not resend automatically.",
           next_action: this.status().next_action };
       }
+      if (input.action === "observe" && input.session_id === this.sessionId && process.platform === "darwin" && this.backend === "native" && this.permission === "screen_recording") {
+        await this.refreshMacScreenPermission();
+      }
       if (!this.sessionId || input.session_id !== this.sessionId) {
         if (this.openError) throw new HostSpanError(
           this.openError instanceof HostSpanError ? this.openError.code : "INTERNAL_ERROR",
-          `Desktop connection failed: ${this.openError.message}. Open computer again to select a screen.`, false,
-          { ...(this.openError instanceof HostSpanError ? this.openError.details : {}), next_action: this.status().next_action });
-        throw new HostSpanError("SCOPE_DENIED", "Desktop session is not active or belongs to another session. Open computer again.", false, { next_action: this.status().next_action });
+          `Desktop connection failed: ${this.openError.message}`, false,
+          this.openError instanceof HostSpanError ? this.openError.details : {});
+        throw new HostSpanError("SCOPE_DENIED", "Desktop session is not active or belongs to another session.", false);
       }
       if (input.action === "close") {
         try { if (!this.opening) await this.call({ action: "close" }); }
         finally { this.dispose(); }
-        return { closed: true, ...this.status(), message: "Desktop control closed. No further input will be sent." };
+        return { closed: true, state: "closed", message: "Desktop control closed. No further input will be sent." };
       }
       if (this.opening) {
         return { ...this.status(), dispatched: false, observation_required: true };
@@ -321,7 +359,7 @@ export class PortalDesktop {
           ...(error instanceof HostSpanError ? { observation_error_details: error.details } : {}),
           message: this.sessionId
             ? "Input was sent, but the screen could not be captured. Retry observation only, not the input."
-            : "Input was sent, but desktop sharing ended. Open computer again and observe; do not repeat the input.",
+            : "Input was sent, but desktop sharing ended. Do not repeat the input.",
           next_action: this.status().next_action };
       }
     } finally {

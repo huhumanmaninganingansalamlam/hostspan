@@ -44,15 +44,19 @@ const esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const short=v=>String(v??'').slice(0,12);
 function setMessage(message,error=false){const el=e('message');const raw=String(message??'');el.textContent=error&&raw.includes('ENOENT')&&raw.includes('config')?'HostSpan settings could not be found. Restore the selected profile, then click Refresh.':raw.replace(/^Error invoking remote method '[^']+': (Error: )?/,'');el.className='message'+(error?' error':'');e('errorDetails').hidden=!error;e('errorText').textContent=error?raw:''}
 function folderName(path){return String(path).split(/[\\/]/).filter(Boolean).pop()||'workspace'}
-function screenSession(runtime,running,currentOn){
+function screenSession(runtime,running){
   const state=runtime?.state,activity=runtime?.activity;
-  if(!running||!currentOn||['stopped','disabled','closed'].includes(state))return{label:'Closed',headline:'No screen session',tone:'closed',note:'Open a screen session when it is needed.'};
+  if(!running||state==='stopped')return{label:'Closed',headline:'HostSpan is stopped',tone:'closed',note:'No screen session.'};
+  if(runtime?.enabled===false||state==='disabled')return{label:'Closed',headline:'Screen access is off',tone:'closed',note:'File and process tools work independently.'};
+  if(runtime?.enabled!==true||state==='unknown')return{label:'Unknown',headline:'Screen status unknown',tone:'attention',note:'Refresh to check the running daemon.'};
+  if(runtime.supported_session===false)return{label:'Unavailable',headline:'No supported desktop session',tone:'attention',note:'This daemon cannot open a screen session.'};
+  if(state==='closed')return{label:'Closed',headline:'No screen session',tone:'closed',note:'Screen access is enabled. No screen is being shared.'};
   if(state==='awaiting_consent')return{label:'Waiting for screen approval',headline:'Waiting for screen approval',tone:'waiting',note:"Approve in the operating system's screen sharing window."};
   if(state==='connecting')return{label:'Opening',headline:'Opening screen access',tone:'waiting',note:'HostSpan is connecting to the logged-in desktop.'};
   if(activity==='controlling')return{label:'Controlling',headline:'Controlling this screen',tone:'controlling',note:'Pointer or keyboard input is being sent.'};
   if(activity==='viewing')return{label:'Viewing',headline:'Viewing this screen',tone:'viewing',note:'A screen image is being captured.'};
   if(state==='ready')return{label:'Ready',headline:'Screen access is on',tone:'ready',note:'HostSpan can view or control this screen when requested.'};
-  if(state==='unavailable'||state==='failed'||state==='unknown')return{label:'Needs attention',headline:'Screen access needs attention',tone:'attention',note:'Open Technical details for the runtime message.'};
+  if(state==='unavailable'||state==='failed')return{label:'Needs attention',headline:'Screen access needs attention',tone:'attention',note:'Open Technical details for the runtime message.'};
   return{label:'Working',headline:'Screen access is working',tone:'viewing',note:'A screen action is still finishing.'};
 }
 function resetWorkspaceDialog(){
@@ -73,7 +77,7 @@ function render(s){
   const saved=!!s.computer?.configured,active=s.computer?.runtime?.enabled;
   const pending=running&&(active==null||active!==saved);
   const currentLabel=!running?'Off':active==null?'Unknown':active?'On':'Off';
-  const session=screenSession(s.computer?.runtime,running,running&&active===true);
+  const session=screenSession(s.computer?.runtime,running);
   e('computerToggle').textContent='Save '+(saved?'Off':'On');
   e('computer').innerHTML='<p class="screen-description">Allows HostSpan to view and control this screen after OS approval.</p>'+
     '<div class="screen-banner '+session.tone+'"><span class="screen-dot" aria-hidden="true"></span><div><b>'+esc(session.headline)+'</b><div class="muted">'+esc(session.note)+'</div></div></div>'+

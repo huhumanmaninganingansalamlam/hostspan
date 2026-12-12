@@ -177,6 +177,43 @@ describe("process supervisor output and retention", () => {
 		expect(Date.now() - before).toBeGreaterThanOrEqual(125);
 	});
 
+	it("advances both byte cursors while waiting for exit after early output", async () => {
+		const { supervisor, processes, targetRoot } =
+			processFixtures.createProcessSupervisorFixture();
+		const started = await supervisor.start(processStartInput({
+			argv: [process.execPath, "-e", [
+				"const fs = require('node:fs');",
+				"process.stdout.write('한'); process.stderr.write('ok');",
+				"const timer = setInterval(() => {",
+				"  if (fs.existsSync('finish')) clearInterval(timer);",
+				"}, 20);",
+			].join("\n")],
+			wait_ms: 0,
+		}), "req_early_output");
+		const id = String(started.process_id);
+		await waitForNativeProcessOutput(supervisor, processes, id, "stdout");
+		const poll = supervisor.poll.bind(supervisor);
+		const calls = vi.spyOn(supervisor, "poll").mockImplementationOnce(async (input) => {
+			const page = await poll(input);
+			writeFileSync(join(targetRoot, "finish"), "");
+			return page;
+		});
+		try {
+			const result = await pollProcessUntilTerminal(supervisor, id);
+			expect(result).toMatchObject({
+				state: "succeeded", stdout: "한", stderr: "ok",
+				next_stdout_cursor: 3, next_stderr_cursor: 2,
+			});
+			const first = await calls.mock.results[0]?.value;
+			expect(calls.mock.calls[1]?.[0]).toMatchObject({
+				stdout_cursor: first.next_stdout_cursor,
+				stderr_cursor: first.next_stderr_cursor,
+			});
+		} finally {
+			calls.mockRestore();
+		}
+	});
+
 	it("returns a terminal result for a short process", async () => {
 		const { supervisor } = processFixtures.createProcessSupervisorFixture();
 		const started = await supervisor.start(processStartInput(), "req_short");

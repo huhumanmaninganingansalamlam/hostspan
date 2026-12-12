@@ -2,9 +2,15 @@
 
 Entries describe versioned behavior. Publication is established by the corresponding Git tag and GitHub Release; notes alone do not prove publication.
 
-## Unreleased (dev)
+## 0.13.3
 
-- No unreleased changes have been designated after v0.13.2.
+- Ignore a previous boot’s daemon PID file when the OS has reassigned the number to another process. Keep shutdown tied to the authenticated control channel.
+- Recover a pending macOS Screen Recording grant during observation without changing the session ID. A denied request or an ended session stays closed to input.
+- Match service commands to the selected systemd profile, including separate private and loopback services.
+- Preserve completed file patch replay without storing the submitted diff in operation results. Allow shorter retention for completed results while preserving unresolved work.
+- Update packaging dependencies for the supported desktop installers. The public MCP contract remains `hostspan-v3.5` with 12 tools.
+- Separate tagged builds from publication. Require an OpenBao Transit Ed25519 signature over the nine package checksums, verified against the pinned public key before publication. See [Distribution](DISTRIBUTION.md) for the signing command and OS signing limitations.
+- Omit desktop action hints for unsupported sessions, failed opens and callers without computer scope. Distinguish disabled, unsupported and closed sessions in the dashboard and CLI.
 
 ## 0.13.2
 

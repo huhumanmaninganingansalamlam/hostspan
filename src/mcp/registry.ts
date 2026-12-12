@@ -206,7 +206,7 @@ function computerCaller(context: ServerContext, mode: HostSpanAuthMode): ToolCal
 
 export interface HostSpanToolHandlers {
   computer(input: ComputerInput, requestId: string, caller?: ToolCaller): Promise<Record<string, unknown>> | Record<string, unknown>;
-  system_status(input: SystemStatusInput, requestId: string): Promise<Record<string, unknown>> | Record<string, unknown>;
+  system_status(input: SystemStatusInput, requestId: string, canControl?: boolean): Promise<Record<string, unknown>> | Record<string, unknown>;
   target_list(input: TargetListInput, requestId: string): Promise<Record<string, unknown>> | Record<string, unknown>;
   file_list(input: FileListToolInput, requestId: string): Promise<Record<string, unknown>> | Record<string, unknown>;
   file_read(input: FileReadToolInput, requestId: string): Promise<Record<string, unknown>> | Record<string, unknown>;
@@ -322,7 +322,14 @@ export function registerHostSpanTools(
     };
   }
   server.registerTool(TOOL_DEFINITIONS[0].name, TOOL_DEFINITIONS[0], (input, requestContext) =>
-    invoke(input, async (parsed, id) => ({ ...await handlers.system_status(parsed, id), authorization: { mode: mode === "none" ? "local" : mode, granted_scopes: requestGrantedScopes(requestContext, mode), client_tool_visibility: "not_observable" } }), context, checked("system_status", () => requireCallerScope(requestContext, HOSTSPAN_OAUTH_SCOPE_READ, mode))),
+    invoke(input, async (parsed, id) => {
+      const scopes = requestGrantedScopes(requestContext, mode);
+      const canControl = scopes === undefined || oauthScopesGrant(scopes, HOSTSPAN_OAUTH_SCOPE_COMPUTER);
+      return {
+        ...await handlers.system_status(parsed, id, canControl),
+        authorization: { mode: mode === "none" ? "local" : mode, granted_scopes: scopes, client_tool_visibility: "not_observable" },
+      };
+    }, context, checked("system_status", () => requireCallerScope(requestContext, HOSTSPAN_OAUTH_SCOPE_READ, mode))),
   );
   server.registerTool(TOOL_DEFINITIONS[1].name, TOOL_DEFINITIONS[1], (input, requestContext) =>
     invoke(input, handlers.target_list.bind(handlers), context, checked("target_list", () => requireCallerScope(requestContext, HOSTSPAN_OAUTH_SCOPE_READ, mode))),

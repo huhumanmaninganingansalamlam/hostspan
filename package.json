@@ -1,6 +1,6 @@
 {
   "name": "hostspan",
-  "version": "0.13.2",
+  "version": "0.13.3",
   "productName": "HostSpan",
   "desktopName": "HostSpan",
   "description": "Terminal-first MCP execution gateway for approved local targets",
@@ -85,7 +85,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.2.4",
-    "@electron/asar": "3.4.1",
+    "@electron/asar": "4.3.4",
     "@modelcontextprotocol/client": "2.4.0",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "24.7.2",

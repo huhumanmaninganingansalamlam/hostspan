@@ -158,6 +158,28 @@ describe("admin snapshot runtime and daemon state", () => {
 		}
 	});
 
+	it.skipIf(process.platform !== "linux")("never suggests opening an unsupported desktop before or after a rejected open", async () => {
+		const { configPath } = adminProfiles.createAdminSnapshotProfile();
+		setComputerEnabled(configPath, true);
+		vi.stubEnv("XDG_SESSION_TYPE", "x11");
+		const runtime = createRuntime(configPath);
+		try {
+			const status = () => runtime.desktopComputerStatus().backends.computer;
+			expect(status()).toMatchObject({ configured: true, supported_session: false, state: "closed" });
+			expect(status()).not.toHaveProperty("next_action");
+			await expect(runtime.handlers.computer({ action: "open" }, "req_unsupported"))
+				.rejects.toMatchObject({ code: "POLICY_UNENFORCEABLE", retryable: false });
+			expect(status().state).toBe("failed");
+			expect(status()).not.toHaveProperty("next_action");
+			const result = await runtime.handlers.system_status({}, "req_unsupported_status");
+			expect(result).not.toHaveProperty("backends.computer.next_action");
+			expect(result).not.toHaveProperty("backends.computer.session_id");
+		} finally {
+			vi.unstubAllEnvs();
+			await runtime.close();
+		}
+	});
+
 	it("defaults computer-use OFF and applies explicit ON/OFF only at the restart boundary", async () => {
 		const { configPath } = adminProfiles.createAdminSnapshotProfile();
 		expect(createInitialConfig().computer).toBeUndefined();
@@ -167,6 +189,10 @@ describe("admin snapshot runtime and daemon state", () => {
 			.mockResolvedValue({ state: "ready" });
 		let runtime = createRuntime(configPath);
 		const denied = async () => {
+			const status = runtime.desktopComputerStatus().backends.computer;
+			expect(status.state).toBe("disabled");
+			expect(status).not.toHaveProperty("next_action");
+			expect(status.message).not.toContain("computer enable");
 			const session_id = "0199e78d-4c00-7000-8000-000000000901";
 			for (const input of [
 				{ action: "open" as const },

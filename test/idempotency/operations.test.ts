@@ -122,6 +122,21 @@ describe("durable operation idempotency", () => {
     db.close();
   });
 
+  it("preserves unresolved responses and patch journals across compaction", () => {
+    const { db, operations } = fixture();
+    const transactions = new TransactionsRepo(db);
+    for (const state of ["unknown", "orphaned", "running"]) {
+      const key = uuidv7();
+      operations.resolve(key, "file_patch", {}, "local");
+      operations.setState(key, state, { marker: state });
+    }
+    transactions.create("txn_unknown", uuidv7(), "local", "/unresolved");
+    db.prepare("UPDATE patch_transactions SET state='unknown'").run();
+    expect(transactions.terminalJournals()).toEqual([]);
+    expect(operations.compactResultsOlderThan(7, Date.now() + 15 * 86_400_000)).toBe(0);
+    db.close();
+  });
+
   it("prunes old process and patch detail rows only after operation payload compaction", () => {
     const { db, operations } = fixture();
     const processes = new ProcessesRepo(db);

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -54,6 +54,16 @@ describe("CLI error taxonomy", () => {
     });
     expect(daemonStatus(configPath).running).toBe(false);
     expect(readFileSync(configPath, "utf8")).toBe(original);
+  });
+  it("ignores a previous boot's PID even when that number is live again", async () => {
+    const configPath = configFixture();
+    const path = writeDaemonPid(configPath);
+    expect(daemonStatus(configPath).running).toBe(true);
+    utimesSync(path, 1, 1);
+    expect(daemonStatus(configPath)).toMatchObject({ running: false, pid: null });
+    expect(readFileSync(path, "utf8")).toBe(`${process.pid}\n`);
+    await expect(startDaemon(configPath, "index.js", join(dirname(configPath), "missing-node-runtime")))
+      .rejects.toMatchObject({ details: { reason: "daemon_spawn_failed" } });
   });
   it("does not treat another user\u0027s inaccessible PID as a running daemon", () => {
     const configPath = configFixture();

@@ -35,6 +35,13 @@ afterEach(() => {
 });
 
 describe("local CLI command handlers", () => {
+	it("reports screen access off without suggesting an enable command", async () => {
+		expect(await main(["computer", "status", "--config", configPath, "--json"])).toBe(0);
+		const status = JSON.parse(output);
+		expect(status).toMatchObject({ configured: false, changed: false, daemon_running: false });
+		expect(status.next).not.toContain("computer enable");
+	});
+
 	it("reports daemon, terminal, and policy state without starting runtime work", async () => {
 		expect(await main(["daemon", "status", "--config", configPath])).toBe(0);
 		expect(JSON.parse(output)).toMatchObject({ running: false, pid: null });

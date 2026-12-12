@@ -394,7 +394,8 @@ it.skipIf(process.platform !== "linux")("observes after input and never resends 
     failOpen = true;
     await desktop.run({ action: "open" });
     await Promise.resolve();
-    expect(desktop.status()).toMatchObject({ state: "failed", next_action: { arguments: { action: "open" } } });
+    expect(desktop.status().state).toBe("failed");
+    expect(desktop.status()).not.toHaveProperty("next_action");
     failOpen = false;
     const reopened = await desktop.run({ action: "open" });
     await Promise.resolve();
@@ -402,7 +403,8 @@ it.skipIf(process.platform !== "linux")("observes after input and never resends 
     // The portal notifies the owner when OS sharing is revoked. The next open must request fresh consent.
     if (!currentWorker) throw new Error("Missing current portal worker");
     currentWorker.stdout.emit("data", '{"event":"closed"}\n');
-    expect(desktop.status()).toMatchObject({ state: "failed", next_action: { arguments: { action: "open" } } });
+    expect(desktop.status().state).toBe("failed");
+    expect(desktop.status()).not.toHaveProperty("next_action");
     await expect(desktop.run({ action: "observe", session_id: reopened.session_id })).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
     expect(await desktop.run(input)).toMatchObject({ replayed: true, dispatched: true, session_id: first.session_id, pipewire_node_id: 73 });
     const restored = await desktop.run({ action: "open" });
@@ -414,13 +416,16 @@ it.skipIf(process.platform !== "linux")("observes after input and never resends 
     failInput = false;
     revokeDuringObservation = true;
     const closingInput = { ...input, session_id: restored.session_id, observation_id: fresh.observation_id, idempotency_key: "closing" };
-    expect(await desktop.run(closingInput)).toMatchObject({ dispatched: true, observation_required: true,
-      next_action: { arguments: { action: "open" } } });
+    const ended = await desktop.run(closingInput);
+    expect(ended).toMatchObject({ dispatched: true, observation_required: true });
+    expect(ended.next_action).toBeUndefined();
     expect(await desktop.run(closingInput)).toMatchObject({ replayed: true, dispatched: true });
     revokeDuringObservation = false;
     const final = await desktop.run({ action: "open" });
     await Promise.resolve();
-    expect(await desktop.run({ action: "close", session_id: final.session_id })).toMatchObject({ closed: true, state: "closed" });
+    const closed = await desktop.run({ action: "close", session_id: final.session_id });
+    expect(closed).toMatchObject({ closed: true, state: "closed" });
+    expect(closed).not.toHaveProperty("next_action");
     await expect(desktop.run({ ...input, text: "different" })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
   } finally {
     desktop.dispose();
@@ -472,6 +477,7 @@ it.skipIf(process.platform !== "linux")("keeps consent live beyond old deadlines
         code: "INTERNAL_ERROR", details,
       });
       expect(worker.kill).toHaveBeenCalledOnce();
+      expect(desktop.status()).not.toHaveProperty("next_action");
     }
     const setup = await desktop.run({ action: "open" });
     const setupWorker = workers.at(-1);

@@ -329,8 +329,10 @@ struct DesktopWorker {
                 try requireGUILaunch(for: "screen_recording")
                 activity(.waiting)
                 send(["event": "permission_required", "permission": "screen_recording"])
-                _ = CGRequestScreenCaptureAccess()
-                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+                if !CommandLine.arguments.contains("--screen-recording-already-requested") {
+                    _ = CGRequestScreenCaptureAccess()
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+                }
                 while !CGPreflightScreenCaptureAccess() { try await Task.sleep(nanoseconds: 500_000_000) }
             }
             if !AXIsProcessTrusted() {
@@ -512,6 +514,10 @@ struct DesktopWorker {
 
     @MainActor
     static func main() {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--preflight-screen-recording"]) {
+            print(CGPreflightScreenCaptureAccess() ? "granted" : "pending")
+            return
+        }
         // AppKit stays responsive while the private input pipe waits for commands.
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)

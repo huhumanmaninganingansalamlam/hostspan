@@ -425,6 +425,12 @@ if (targetPlatform === "darwin" || targetPlatform === "win32") {
 		throw new Error("Windows desktop helper does not match the candidate source");
 	}
 	if (targetPlatform === process.platform && targetArch === process.arch) {
+		if (targetPlatform === "darwin") {
+			const check = spawnSync(helper, ["--preflight-screen-recording"], { encoding: "utf8", timeout: 5_000 });
+			if (check.status !== 0 || !["granted", "pending"].includes(check.stdout.trim())) {
+				throw new Error("Packaged macOS helper could not check Screen Recording access");
+			}
+		}
 		const result = spawnSync(targetPlatform === "darwin" ? helper : "powershell.exe",
 			targetPlatform === "darwin" ? [] : ["-NoProfile", "-Sta", "-File", helper], {
 				input: '{"id":"packaged-close","action":"close"}\n', encoding: "utf8", timeout: 30_000,

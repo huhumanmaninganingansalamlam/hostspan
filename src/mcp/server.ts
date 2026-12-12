@@ -55,7 +55,7 @@ export function createMcpServer(
     {
       maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
       instructions:
-        "HostSpan file/process tools use persistent target_id values and target-relative file paths. The computer tool uses its own consented desktop session_id, outside file-root boundaries. " +
+        "HostSpan file/process tools use persistent target_id values and target-relative file paths. Use computer only for requested GUI work on this daemon's consented desktop, outside file roots. Check system_status.backends.computer when available. Skip disabled or unsupported desktops and missing remote hostspan.computer scope. Do not enable or retry failed sessions as a fallback. " +
         "Generate a fresh random UUIDv7 idempotency key for each new side-effect operation. Keys are shared across all targets and sessions and remain reserved after completion. " +
         "Reuse a key only to retry the identical operation with identical arguments; never reuse example keys or restart a counter in another session. " +
         "Recover a lost process_id with process_list, not a guessed identifier or a duplicate start. exit_code describes the spawned command; nested test receipts and result files must be checked separately. " +

@@ -1,3 +1,19 @@
+import type { FilePatchToolInput } from "../tools/schemas.js";
+
+export function withSubmittedDiffs(receipt: Record<string, unknown>, submitted: FilePatchToolInput["files"]): Record<string, unknown> {
+  const files = receipt.files;
+  // Only normal apply/dry-run responses echo diffs. Journal recovery has its own response shape.
+  if (typeof receipt.dry_run !== "boolean" || !Array.isArray(files) || files.length !== submitted.length) return receipt;
+  // prepareFiles preserves request order, which is covered by the idempotency argument hash.
+  return {
+    ...receipt,
+    files: submitted.map(({ unified_diff }, index) => {
+      const file = files[index];
+      return Object.hasOwn(file, "unified_diff") ? file : { ...file, unified_diff };
+    }),
+  };
+}
+
 export interface PatchTransactionRecord {
   transaction_id: string;
   idempotency_key: string;
