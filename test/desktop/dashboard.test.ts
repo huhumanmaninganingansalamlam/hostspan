@@ -6,6 +6,9 @@ it("presents concise, truthful screen-access states with non-color cues", () => 
   for (const text of [
     "Screen access",
     "Allows HostSpan to view and control this screen after OS approval.",
+    "Screen access is off",
+    "No supported desktop session",
+    "Screen status unknown",
     "Waiting for screen approval",
     "Screen access is on",
     "Viewing this screen",
@@ -19,6 +22,7 @@ it("presents concise, truthful screen-access states with non-color cues", () => 
   expect(html).toContain("screen-dot");
   expect(html).toContain("border-left-width:3px");
   for (const oldText of [
+    "Open a screen session when it is needed.",
     "SESSION OPEN",
     "IN USE",
     "Agent observing or controlling",

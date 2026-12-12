@@ -14,8 +14,8 @@ export function desktopBackend(): "wayland-portal" | "native" {
   return process.platform === "darwin" || process.platform === "win32" ? "native" : "wayland-portal";
 }
 
-export function supportedDesktopSession(): boolean {
-  return desktopBackend() === "native" || process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland";
+export function supportedDesktopSession(backend = desktopBackend()): boolean {
+  return backend === desktopBackend() && (backend === "native" || (process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland"));
 }
 
 /** One interactive desktop has one pointer/focus; requests never overlap. */
@@ -51,6 +51,7 @@ export class PortalDesktop {
   status(): DesktopStatus {
     const status = buildDesktopStatus({
       backend: this.backend,
+      supportedSession: supportedDesktopSession(this.backend),
       sessionId: this.sessionId,
       sessionCreatedAt: this.sessionCreatedAt,
       observationId: this.observationId,
@@ -71,15 +72,14 @@ export class PortalDesktop {
 
   private start(screenRecordingAlreadyRequested: boolean): void {
     if (this.child) return;
-    if (this.backend === "wayland-portal" && (process.platform !== "linux" || process.env.XDG_SESSION_TYPE !== "wayland")) {
-      throw new HostSpanError("POLICY_UNENFORCEABLE", "This desktop backend requires a logged-in Linux Wayland session.");
+    if (!supportedDesktopSession(this.backend)) {
+      throw new HostSpanError("POLICY_UNENFORCEABLE", this.backend === "wayland-portal"
+        ? "This desktop backend requires a logged-in Linux Wayland session."
+        : "Native desktop control requires macOS or Windows.");
     }
     const asset = this.backend === "wayland-portal" ? "portal-worker.py"
       : process.platform === "darwin" ? "native-macos" : "native-windows.ps1";
     const helper = fileURLToPath(new URL(`./${asset}`, import.meta.url)).replace(/([/\\])app\.asar([/\\])/, "$1app.asar.unpacked$2");
-    if (this.backend === "native" && !["darwin", "win32"].includes(process.platform)) {
-      throw new HostSpanError("POLICY_UNENFORCEABLE", "Native desktop control requires macOS or Windows.");
-    }
     if (this.backend === "native" && !existsSync(helper)) {
       throw new HostSpanError("TARGET_NOT_READY", "Native desktop helper is missing. Use the matching HostSpan desktop package.");
     }
@@ -113,7 +113,7 @@ export class PortalDesktop {
             continue;
           }
           if (reply.kind === "closed") {
-            this.fail(new Error("Desktop sharing ended. Open computer again to select a screen."));
+            this.fail(new Error("Desktop sharing ended."));
             return;
           }
           const pending = this.pending.get(reply.id);
@@ -128,7 +128,7 @@ export class PortalDesktop {
     });
     child.on("error", (error) => { if (this.child === child) this.fail(error); });
     child.on("exit", () => {
-      if (this.child === child) this.fail(new Error("Desktop worker exited; session must be opened again"));
+      if (this.child === child) this.fail(new Error("Desktop worker exited."));
     });
     child.stdin.on("error", (error) => { if (this.child === child) this.fail(error); });
   }
@@ -292,14 +292,14 @@ export class PortalDesktop {
       if (!this.sessionId || input.session_id !== this.sessionId) {
         if (this.openError) throw new HostSpanError(
           this.openError instanceof HostSpanError ? this.openError.code : "INTERNAL_ERROR",
-          `Desktop connection failed: ${this.openError.message}. Open computer again to select a screen.`, false,
-          { ...(this.openError instanceof HostSpanError ? this.openError.details : {}), next_action: this.status().next_action });
-        throw new HostSpanError("SCOPE_DENIED", "Desktop session is not active or belongs to another session. Open computer again.", false, { next_action: this.status().next_action });
+          `Desktop connection failed: ${this.openError.message}`, false,
+          this.openError instanceof HostSpanError ? this.openError.details : {});
+        throw new HostSpanError("SCOPE_DENIED", "Desktop session is not active or belongs to another session.", false);
       }
       if (input.action === "close") {
         try { if (!this.opening) await this.call({ action: "close" }); }
         finally { this.dispose(); }
-        return { closed: true, ...this.status(), message: "Desktop control closed. No further input will be sent." };
+        return { closed: true, state: "closed", message: "Desktop control closed. No further input will be sent." };
       }
       if (this.opening) {
         return { ...this.status(), dispatched: false, observation_required: true };
@@ -359,7 +359,7 @@ export class PortalDesktop {
           ...(error instanceof HostSpanError ? { observation_error_details: error.details } : {}),
           message: this.sessionId
             ? "Input was sent, but the screen could not be captured. Retry observation only, not the input."
-            : "Input was sent, but desktop sharing ended. Open computer again and observe; do not repeat the input.",
+            : "Input was sent, but desktop sharing ended. Do not repeat the input.",
           next_action: this.status().next_action };
       }
     } finally {

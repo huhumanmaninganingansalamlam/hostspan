@@ -119,8 +119,8 @@ it("fails closed on malformed desktop worker events and requires a fresh session
 		expect(worker.kill).toHaveBeenCalledOnce();
 		expect(desktop.status()).toMatchObject({
 			state: "failed",
-			next_action: { arguments: { action: "open" } },
 		});
+		expect(desktop.status()).not.toHaveProperty("next_action");
 		expect(desktop.status()).not.toHaveProperty("session_id");
 		await expect(
 			desktop.run({ action: "observe", session_id: opened.session_id }),

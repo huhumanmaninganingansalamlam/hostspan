@@ -243,7 +243,7 @@ export function buildAdminSnapshot(configPath: string, options: AdminSnapshotOpt
     computer: {
       profile: resolvedConfigPath,
       configured: Boolean(config.computer),
-      supported_session: supportedDesktopSession(),
+      supported_session: supportedDesktopSession(config.computer?.backend),
       message: config.computer
         ? "Saved ON. Apply with an explicit daemon restart when current desktop work has ended. Enabling never opens a screen-sharing dialog."
         : "Saved OFF (the default). Apply changes with an explicit daemon restart when current desktop work has ended.",

@@ -4,7 +4,7 @@ Entries describe versioned behavior. Publication is established by the correspon
 
 ## Unreleased (dev)
 
-- No unreleased changes have been designated after v0.13.2.
+- Omit desktop action hints for unsupported sessions, failed opens and callers without computer scope. Distinguish disabled, unsupported and closed sessions in the dashboard and CLI.
 
 ## 0.13.2
 

@@ -123,7 +123,7 @@ ChatGPT may cache tool names/descriptions/schemas. `hostspan-v3.5` adds `process
 
 Refreshing metadata does not expand an existing OAuth grant. `tools/list` includes `computer` even without its scope; its `_meta.securitySchemes` declares `hostspan.computer`. Calling it with an insufficient grant returns the original `SCOPE_DENIED` plus `_meta["mcp/www_authenticate"]`, requesting the required scope together with the already granted supported scopes. ChatGPT can then present normal reauthorization for the existing connection. Refresh tokens cannot add scopes. Never edit token records or bypass a target/OS denial; those denials do not trigger OAuth relinking. See [OpenAI authentication UI requirements](https://developers.openai.com/apps-sdk/build/auth#triggering-authentication-ui).
 
-After consent, verify `system_status.authorization.granted_scopes` includes `hostspan.computer`, then let the designated desktop operator call `computer.open`/`observe`. OAuth consent and the OS screen/control chooser are separate; a missing tool, client observation timeout or OAuth card is not evidence of a live OS chooser.
+For desktop work, check `system_status` on the intended node. Confirm `authorization.granted_scopes` includes `hostspan.computer` and `backends.computer` reports `configured: true` and `supported_session: true`. Leave disabled or unsupported desktops alone. After a failure, check the reported cause before trying again. Only the designated desktop operator should call `computer.open`/`observe`. OAuth consent and the OS screen/control chooser are separate; a missing tool, client observation timeout or OAuth card is not evidence of a live OS chooser.
 
 A breaking contract must use a new toolset version rather than silently changing `hostspan-v3.5`.
 

@@ -61,17 +61,19 @@ export async function runComputerCommand(
 	const supported =
 		typeof runtime.supported_session === "boolean"
 			? runtime.supported_session
-			: supportedDesktopSession();
+			: supportedDesktopSession(config.computer?.backend);
 	const message = changed
 		? `Desktop control ${configured ? "enabled" : "disabled"} in this profile.`
 		: `Desktop control is ${configured ? "configured" : "off"}.`;
 	const next = restartRequired
 		? "Restart this daemon explicitly when safe to apply the change. Existing work was not interrupted."
-		: configured && running
-			? "Computer-use is ON in the running daemon. Existing OS permissions and session state still apply."
-			: configured
-				? "Start HostSpan in your logged-in desktop. Ask your MCP assistant to open computer, complete any OS permission dialog, then observe and act."
-				: "Run hostspan computer enable with the same --config to enable desktop control.";
+		: !configured
+			? "Screen access is off. File and process tools are independent."
+			: !running
+				? "Start HostSpan in a supported desktop session for GUI work."
+				: !supported
+					? "No supported desktop session. Skip computer on this daemon."
+					: runtime.message ?? "Check the running desktop session before GUI work.";
 	const result = {
 		configured,
 		enabled_by_default: false,
