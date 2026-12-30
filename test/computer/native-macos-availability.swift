@@ -10,14 +10,17 @@ struct DesktopAvailabilityTest {
         let ready = DesktopWorker.activityAppearance(.ready)
         let viewing = DesktopWorker.activityAppearance(.viewing)
         let controlling = DesktopWorker.activityAppearance(.controlling)
-        precondition(waiting.message == "Waiting to share screen with HostSpan")
-        precondition(ready.message == "HostSpan has screen access")
-        precondition(viewing.message == "HostSpan is viewing this screen")
-        precondition(controlling.message == "HostSpan is controlling this screen")
+        let completed = DesktopWorker.activityAppearance(.completed)
+        precondition(waiting.message == "HostSpan: Waiting")
+        precondition(ready.message == "HostSpan: Ready")
+        precondition(viewing.message == "HostSpan: Viewing")
+        precondition(controlling.message == "HostSpan: Controlling")
+        precondition(completed.message == "HostSpan: Done")
         precondition(DesktopWorker.minimumControllingVisibilityNanoseconds == 250_000_000)
-        let symbols = [waiting.symbol, ready.symbol, viewing.symbol, controlling.symbol]
-        precondition(symbols == ["hourglass", "display", "eye", "cursorarrow"])
-        precondition(Set(symbols).count == 4)
+        precondition(DesktopWorker.minimumCompletedVisibilityNanoseconds == 200_000_000)
+        let symbols = [waiting.symbol, ready.symbol, viewing.symbol, controlling.symbol, completed.symbol]
+        precondition(symbols == ["hourglass", "display", "eye", "cursorarrow", "checkmark.circle"])
+        precondition(Set(symbols).count == 5)
         let sessions: [[String: Any]?] = [nil, [:], ["CGSSessionScreenIsLocked": false]]
         for session in sessions {
             try DesktopWorker.requireUnlockedDesktop(session)

@@ -76,7 +76,7 @@ public static class HostSpanInput {
         Send(new Input { data=new Data { mouse=new Mouse { flags=flags, data=unchecked((uint)delta) } } });
     }
 }
-public enum HostSpanActivityState { Ready, Viewing, Controlling }
+public enum HostSpanActivityState { Ready, Viewing, Controlling, Completed }
 
 public sealed class HostSpanStateIcon : System.Windows.Forms.Control {
     HostSpanActivityState state = HostSpanActivityState.Ready;
@@ -97,6 +97,7 @@ public sealed class HostSpanStateIcon : System.Windows.Forms.Control {
         if (System.Windows.Forms.SystemInformation.HighContrast) return SystemColors.WindowText;
         if (value == HostSpanActivityState.Viewing) return SystemColors.Highlight;
         if (value == HostSpanActivityState.Controlling) return Color.FromArgb(196, 80, 0);
+        if (value == HostSpanActivityState.Completed) return Color.FromArgb(46, 160, 67);
         return SystemColors.GrayText;
     }
     protected override void OnPaint(System.Windows.Forms.PaintEventArgs e) {
@@ -123,6 +124,13 @@ public sealed class HostSpanStateIcon : System.Windows.Forms.Control {
                     e.Graphics.FillEllipse(brush, 7f, 7f, 4f, 4f);
                 return;
             }
+            if (state == HostSpanActivityState.Completed) {
+                using (var check = new Pen(color, 1.9f)) {
+                    check.StartCap = LineCap.Round; check.EndCap = LineCap.Round; check.LineJoin = LineJoin.Round;
+                    e.Graphics.DrawLines(check, new[] { new PointF(3f, 9f), new PointF(7.5f, 13.5f), new PointF(15f, 4.5f) });
+                }
+                return;
+            }
         }
         using (var brush = new SolidBrush(color)) {
             var points = new[] {
@@ -136,8 +144,42 @@ public sealed class HostSpanStateIcon : System.Windows.Forms.Control {
     }
 }
 
+public sealed class HostSpanCursor : System.Windows.Forms.Form {
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override System.Windows.Forms.CreateParams CreateParams {
+        get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x20 | 0x80 | 0x80000; return p; }
+    }
+    protected override void WndProc(ref System.Windows.Forms.Message m) {
+        if (m.Msg == 0x84) { m.Result = new IntPtr(-1); return; }
+        base.WndProc(ref m);
+    }
+    public HostSpanCursor() {
+        Text = "HostSpan agent cursor";
+        FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        BackColor = Color.Lime;
+        TransparencyKey = Color.Lime;
+        SetStyle(System.Windows.Forms.ControlStyles.AllPaintingInWmPaint |
+                 System.Windows.Forms.ControlStyles.OptimizedDoubleBuffer |
+                 System.Windows.Forms.ControlStyles.UserPaint |
+                 System.Windows.Forms.ControlStyles.SupportsTransparentBackColor, true);
+        StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+        Size = new Size(32, 32);
+    }
+    protected override void OnPaint(System.Windows.Forms.PaintEventArgs e) {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var pen = new Pen(Color.FromArgb(240, 255, 138, 42), 2.5f))
+            e.Graphics.DrawEllipse(pen, 5f, 5f, 22f, 22f);
+        using (var brush = new SolidBrush(Color.FromArgb(240, 255, 138, 42)))
+            e.Graphics.FillEllipse(brush, 14f, 14f, 4f, 4f);
+    }
+}
+
 public sealed class HostSpanActivity : System.Windows.Forms.Form {
     static HostSpanActivity window;
+    static HostSpanCursor cursorWindow;
     static Exception startupError;
     static System.Threading.Thread thread;
     static readonly System.Threading.ManualResetEvent ready = new System.Threading.ManualResetEvent(false);
@@ -188,12 +230,12 @@ public sealed class HostSpanActivity : System.Windows.Forms.Form {
                  System.Windows.Forms.ControlStyles.UserPaint, true);
         StartPosition = System.Windows.Forms.FormStartPosition.Manual;
         var area = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
-        Bounds = new Rectangle(area.Right - 328, area.Top + 8, 320, 40);
+        Bounds = new Rectangle(area.Right - 248, area.Top + 8, 236, 34);
         BackColor = SystemColors.Window;
         ForeColor = SystemColors.WindowText;
-        statusIcon.Bounds = new Rectangle(14, 11, 18, 18);
-        statusText.Bounds = new Rectangle(44, 0, 262, 40);
-        statusText.Font = new Font("Segoe UI", 10.0f, FontStyle.Regular);
+        statusIcon.Bounds = new Rectangle(14, 8, 18, 18);
+        statusText.Bounds = new Rectangle(40, 0, 184, 34);
+        statusText.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
         statusText.ForeColor = SystemColors.WindowText;
         statusText.BackColor = Color.Transparent;
         statusText.TextAlign = ContentAlignment.MiddleLeft;
@@ -203,9 +245,10 @@ public sealed class HostSpanActivity : System.Windows.Forms.Form {
         Shown += delegate { ready.Set(); };
     }
     public static string Message(HostSpanActivityState state) {
-        if (state == HostSpanActivityState.Viewing) return "HostSpan is viewing this screen";
-        if (state == HostSpanActivityState.Controlling) return "HostSpan is controlling this screen";
-        return "HostSpan has screen access";
+        if (state == HostSpanActivityState.Viewing) return "HostSpan: Viewing";
+        if (state == HostSpanActivityState.Controlling) return "HostSpan: Controlling";
+        if (state == HostSpanActivityState.Completed) return "HostSpan: Done";
+        return "HostSpan: Ready";
     }
     public static void SetState(HostSpanActivityState state) {
         if (thread == null) {
@@ -226,19 +269,38 @@ public sealed class HostSpanActivity : System.Windows.Forms.Form {
             window.statusIcon.AccessibleName = message;
             window.statusText.Text = message;
             window.statusText.AccessibleName = message;
-            window.Show(); window.Invalidate(); window.Update();
+            window.TopMost = true;
+            window.Show(); window.BringToFront(); window.Invalidate(); window.Update();
         }));
+    }
+    public static void ShowCursorAt(int x, int y) {
+        if (window == null || !window.IsHandleCreated || window.IsDisposed) return;
+        window.Invoke(new Action(delegate {
+            if (cursorWindow == null || cursorWindow.IsDisposed) cursorWindow = new HostSpanCursor();
+            cursorWindow.Location = new Point(x - 16, y - 16);
+            if (!cursorWindow.Visible) cursorWindow.Show();
+            cursorWindow.BringToFront();
+            cursorWindow.Invalidate(); cursorWindow.Update();
+        }));
+    }
+    public static void HideCursor() {
+        if (window != null && window.IsHandleCreated && !window.IsDisposed)
+            window.Invoke(new Action(delegate { if (cursorWindow != null && !cursorWindow.IsDisposed) cursorWindow.Hide(); }));
     }
     public static void MovePointer(int x, int y) {
         window.Invoke(new Action(delegate { HostSpanInput.MovePointer(x, y); }));
+        ShowCursorAt(x, y);
     }
     public static void HideIndicator() {
         if (window != null && window.IsHandleCreated && !window.IsDisposed)
-            window.Invoke(new Action(delegate { window.Hide(); }));
+            window.Invoke(new Action(delegate { window.Hide(); if (cursorWindow != null && !cursorWindow.IsDisposed) cursorWindow.Hide(); }));
     }
     public static void CloseIndicator() {
         if (window != null && window.IsHandleCreated && !window.IsDisposed)
-            window.Invoke(new Action(delegate { window.Close(); }));
+            window.Invoke(new Action(delegate {
+                if (cursorWindow != null && !cursorWindow.IsDisposed) { cursorWindow.Close(); cursorWindow = null; }
+                window.Close();
+            }));
     }
 }
 '@
@@ -247,6 +309,7 @@ $opened = $false
 # Input is sent immediately; only its acknowledgement waits long enough for the
 # controlling indicator to survive multiple display refreshes.
 $MinimumControllingVisibilityMilliseconds = 250
+$MinimumCompletedVisibilityMilliseconds = 200
 
 # The input desktop can change after open (lock, UAC, console switch).
 # Recheck console ownership and input desktop before every capture/input.
@@ -375,6 +438,10 @@ function Dispatch($command) {
         }
         default { throw 'Unsupported desktop action' }
     }
+    if ($action -notin @('move','click')) {
+        $pointerPosition=[System.Windows.Forms.Cursor]::Position
+        [HostSpanActivity]::ShowCursorAt($pointerPosition.X,$pointerPosition.Y)
+    }
     return @{dispatched=$true}
 }
 
@@ -395,8 +462,10 @@ try { while ($null -ne ($line=[Console]::ReadLine())) {
             [HostSpanActivity]::SetState($indicatorState)
         }
         $dispatchResult = Dispatch $command
-        if ($indicatorState -eq [HostSpanActivityState]::Controlling) {
+        if ($indicatorState -eq [HostSpanActivityState]::Controlling -and $reply.ContainsKey('result')) {
             [System.Threading.Thread]::Sleep($MinimumControllingVisibilityMilliseconds)
+            [HostSpanActivity]::SetState([HostSpanActivityState]::Completed)
+            [System.Threading.Thread]::Sleep($MinimumCompletedVisibilityMilliseconds)
         }
         $reply=@{id=$command.id;result=$dispatchResult}
     } catch { $reply=@{id=$command.id;error=$_.Exception.Message} }

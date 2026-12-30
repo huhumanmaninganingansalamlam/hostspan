@@ -3,6 +3,7 @@
 import base64
 import ctypes
 import json
+import math
 import os
 import select
 import sys
@@ -42,10 +43,14 @@ activity_window = None
 activity_label = None
 activity_icon = None
 activity_card = None
+cursor_window = None
+cursor_area = None
+last_cursor_position = None
 # Input is posted before this dwell. Holding the acknowledgement prevents the
 # parent's automatic observation from replacing the controlling state too fast
 # for a person (or a display refresh) to see it.
 MINIMUM_CONTROLLING_VISIBLE_SECONDS = 0.25
+MINIMUM_COMPLETED_VISIBLE_SECONDS = 0.2
 
 
 def enforce_x11_click_through(window):
@@ -110,21 +115,94 @@ def enforce_x11_click_through(window):
         x11.XCloseDisplay(display)
 
 
+def draw_cursor(widget, cr):
+    cr.set_source_rgba(1.0, 0.54, 0.16, 0.92)
+    cr.set_line_width(2.5)
+    cr.arc(16, 16, 10, 0, 2 * math.pi)
+    cr.stroke()
+    cr.arc(16, 16, 2, 0, 2 * math.pi)
+    cr.fill()
+    return False
+
+
+def cursor_overlay(x=None, y=None):
+    """Non-focusing agent cursor ring at the latest input point."""
+    global cursor_window, cursor_area, last_cursor_position
+    if x is not None and y is not None:
+        last_cursor_position = (x, y)
+    if last_cursor_position is None:
+        return False
+    if cursor_window is None:
+        display_name = os.environ.get("DISPLAY")
+        display = Gdk.Display.open(display_name) if display_name else None
+        if display is None or display.get_name() != display_name:
+            return False
+        screen = display.get_default_screen()
+        cursor_window = Gtk.Window(title="HostSpan agent cursor")
+        cursor_window.set_screen(screen)
+        cursor_window.set_app_paintable(True)
+        visual = screen.get_rgba_visual()
+        if visual:
+            cursor_window.set_visual(visual)
+        cursor_window.set_decorated(False)
+        cursor_window.set_accept_focus(False)
+        cursor_window.set_focus_on_map(False)
+        cursor_window.set_keep_above(True)
+        cursor_window.set_skip_taskbar_hint(True)
+        cursor_window.set_skip_pager_hint(True)
+        cursor_window.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        cursor_window.connect("realize", lambda window: window.get_window().set_pass_through(True))
+        cursor_window.set_resizable(False)
+        cursor_window.set_default_size(32, 32)
+        cursor_window.set_name("hostspan-cursor-window")
+        css = Gtk.CssProvider()
+        css.load_from_data(b"#hostspan-cursor-window { background-color: transparent; } #hostspan-cursor-area { background-color: transparent; }")
+        Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        cursor_area = Gtk.DrawingArea()
+        cursor_area.set_name("hostspan-cursor-area")
+        cursor_area.set_size_request(32, 32)
+        cursor_area.connect("draw", draw_cursor)
+        cursor_window.add(cursor_area)
+    try:
+        cursor_window.realize()
+        enforce_x11_click_through(cursor_window)
+        cursor_window.show_all()
+        enforce_x11_click_through(cursor_window)
+    except Exception:
+        cursor_window.destroy()
+        cursor_window = cursor_area = None
+        return False
+    screen = cursor_window.get_screen()
+    primary = screen.get_primary_monitor()
+    monitor = primary if primary >= 0 else 0
+    if hasattr(screen, "get_monitor_workarea"):
+        area = screen.get_monitor_workarea(monitor)
+    else:
+        area = screen.get_monitor_geometry(monitor)
+    cursor_window.move(area.x + int(last_cursor_position[0]) - 16, area.y + int(last_cursor_position[1]) - 16)
+    cursor_window.get_display().flush()
+    return True
+
+
 def activity(state=None):
     """Persistent, non-focusing and click-through screen access status strip."""
-    global activity_window, activity_label, activity_icon, activity_card
+    global activity_window, activity_label, activity_icon, activity_card, cursor_window, cursor_area
     if state is None:
         if activity_window:
             activity_window.destroy()
             activity_window = activity_label = activity_icon = activity_card = None
+        if cursor_window:
+            cursor_window.destroy()
+            cursor_window = cursor_area = None
         return False
     # A single sentence and a symbolic icon carry the state. The surface uses
     # the desktop theme rather than reproducing a branded dashboard card.
     states = {
-        "waiting": ("Waiting to share screen with HostSpan", "content-loading-symbolic"),
-        "ready": ("HostSpan has screen access", "video-display-symbolic"),
-        "viewing": ("HostSpan is viewing this screen", "view-reveal-symbolic"),
-        "controlling": ("HostSpan is controlling this screen", "input-mouse-symbolic"),
+        "waiting": ("HostSpan: Waiting", "content-loading-symbolic"),
+        "ready": ("HostSpan: Ready", "video-display-symbolic"),
+        "viewing": ("HostSpan: Viewing", "view-reveal-symbolic"),
+        "controlling": ("HostSpan: Controlling", "input-mouse-symbolic"),
+        "completed": ("HostSpan: Done", "emblem-ok-symbolic"),
     }
     if state not in states:
         raise ValueError("Unknown screen access indicator state")
@@ -151,15 +229,15 @@ def activity(state=None):
         activity_window.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
         activity_window.connect("realize", lambda window: window.get_window().set_pass_through(True))
         activity_window.set_resizable(False)
-        activity_window.set_default_size(320, 40)
+        activity_window.set_default_size(236, 34)
         css = Gtk.CssProvider()
         css.load_from_data(b"""
           #hostspan-access-window { background-color: transparent; }
           #hostspan-access-card {
-              background-color: @theme_bg_color;
+              background-color: alpha(@theme_bg_color, 0.94);
               color: @theme_fg_color;
               border: 1px solid @borders;
-              border-radius: 8px;
+              border-radius: 17px;
               box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
           }
           #hostspan-access-icon { color: @theme_fg_color; }
@@ -174,12 +252,12 @@ def activity(state=None):
 
         card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         card.set_name("hostspan-access-card")
-        card.set_size_request(320, 40)
+        card.set_size_request(236, 34)
         icon = Gtk.Image()
         icon.set_name("hostspan-access-icon")
         icon.set_pixel_size(18)
-        icon.set_margin_start(14)
-        icon.set_margin_end(12)
+        icon.set_margin_start(12)
+        icon.set_margin_end(10)
         card.pack_start(icon, False, False, 0)
 
         label = Gtk.Label()
@@ -216,7 +294,7 @@ def activity(state=None):
         area = screen.get_monitor_workarea(monitor)
     else:
         area = screen.get_monitor_geometry(monitor)
-    activity_window.move(area.x + area.width - 328, area.y + 8)
+    activity_window.move(area.x + area.width - 248, area.y + 8)
     activity_window.get_display().flush()
     return False
 
@@ -571,7 +649,14 @@ def reply(command):
             activity(indicator_state)
         dispatch_result = dispatch(command)
         if indicator_state == "controlling" and dispatch_result.get("dispatched") is True:
+            action = command.get("action")
+            if action in ("move", "click") and "x" in command and "y" in command:
+                cursor_overlay(float(command["x"]), float(command["y"]))
+            else:
+                cursor_overlay()
             hold_controlling_visible()
+            activity("completed")
+            time.sleep(MINIMUM_COMPLETED_VISIBLE_SECONDS)
         result = {"id": command["id"], "result": dispatch_result}
     except Exception as error:
         result = {"id": command.get("id"), "error": str(error)}

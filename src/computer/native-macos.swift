@@ -13,11 +13,13 @@ struct DesktopWorker {
         case ready
         case viewing
         case controlling
+        case completed
     }
 
     // Keep successful input visible across multiple display refreshes before the
     // parent's automatic follow-up observation changes the state to viewing.
     static let minimumControllingVisibilityNanoseconds: UInt64 = 250_000_000
+    static let minimumCompletedVisibilityNanoseconds: UInt64 = 200_000_000
 
     static var opened = false
     static var displayID = CGMainDisplayID()
@@ -25,7 +27,47 @@ struct DesktopWorker {
     @MainActor static var activityPanel: NSPanel?
     @MainActor static var activityLabel: NSTextField?
     @MainActor static var activityIcon: NSImageView?
+    @MainActor static var cursorPanel: NSPanel?
     @MainActor static var accessMonitor: Timer?
+
+    final class CursorRingView: NSView {
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            let color = NSColor.systemOrange.withAlphaComponent(0.92)
+            color.setStroke()
+            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 5, dy: 5))
+            ring.lineWidth = 2.5
+            ring.stroke()
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: bounds.midX - 2, y: bounds.midY - 2, width: 4, height: 4)).fill()
+        }
+    }
+
+    @MainActor
+    static func cursor(_ point: CGPoint?) {
+        guard let point else {
+            cursorPanel?.orderOut(nil)
+            return
+        }
+        if cursorPanel == nil {
+            let size: CGFloat = 32
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: size, height: size),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.level = .statusBar
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.ignoresMouseEvents = true
+            panel.hidesOnDeactivate = false
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.contentView = CursorRingView(frame: NSRect(x: 0, y: 0, width: size, height: size))
+            cursorPanel = panel
+        }
+        let bounds = CGDisplayBounds(displayID)
+        let size = cursorPanel?.frame.width ?? 32
+        cursorPanel?.setFrameOrigin(NSPoint(x: point.x - size / 2, y: bounds.height - point.y - size / 2))
+        cursorPanel?.orderFrontRegardless()
+    }
 
     // One plain sentence carries the state. The symbol is redundant with the
     // wording so the distinction never depends on color alone.
@@ -33,10 +75,11 @@ struct DesktopWorker {
         message: String, symbol: String
     ) {
         switch state {
-        case .waiting: return ("Waiting to share screen with HostSpan", "hourglass")
-        case .ready: return ("HostSpan has screen access", "display")
-        case .viewing: return ("HostSpan is viewing this screen", "eye")
-        case .controlling: return ("HostSpan is controlling this screen", "cursorarrow")
+        case .waiting: return ("HostSpan: Waiting", "hourglass")
+        case .ready: return ("HostSpan: Ready", "display")
+        case .viewing: return ("HostSpan: Viewing", "eye")
+        case .controlling: return ("HostSpan: Controlling", "cursorarrow")
+        case .completed: return ("HostSpan: Done", "checkmark.circle")
         }
     }
 
@@ -46,6 +89,7 @@ struct DesktopWorker {
         case .ready: return .secondaryLabelColor
         case .viewing: return .systemBlue
         case .controlling: return .systemOrange
+        case .completed: return .systemGreen
         }
     }
 
@@ -60,12 +104,13 @@ struct DesktopWorker {
             activityPanel = nil
             activityLabel = nil
             activityIcon = nil
+            cursorPanel?.orderOut(nil)
             return
         }
         if activityPanel == nil {
             let screen = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID }
             let area = screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-            let panel = NSPanel(contentRect: NSRect(x: area.maxX - 328, y: area.maxY - 48, width: 320, height: 40),
+            let panel = NSPanel(contentRect: NSRect(x: area.maxX - 248, y: area.maxY - 42, width: 236, height: 34),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.title = "HostSpan screen access"
             panel.level = .statusBar
@@ -76,7 +121,7 @@ struct DesktopWorker {
             panel.backgroundColor = .clear
             panel.hasShadow = true
 
-            let surface = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 320, height: 40))
+            let surface = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 236, height: 34))
             surface.material = .popover
             surface.blendingMode = .behindWindow
             surface.state = .active
@@ -87,12 +132,12 @@ struct DesktopWorker {
             surface.layer?.borderColor = NSColor.separatorColor.cgColor
             panel.contentView = surface
 
-            let icon = NSImageView(frame: NSRect(x: 14, y: 11, width: 18, height: 18))
+            let icon = NSImageView(frame: NSRect(x: 12, y: 8, width: 18, height: 18))
             icon.imageScaling = .scaleProportionallyDown
 
             let label = NSTextField(labelWithString: "")
-            label.frame = NSRect(x: 44, y: 10, width: 262, height: 20)
-            label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+            label.frame = NSRect(x: 40, y: 7, width: 184, height: 20)
+            label.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
             label.textColor = .labelColor
             label.lineBreakMode = .byTruncatingTail
             label.cell?.usesSingleLineMode = true
@@ -359,6 +404,7 @@ struct DesktopWorker {
         try requireUnlockedDesktop()
         let indicatorState: ActivityState = action == "observe" ? .viewing : .controlling
         activity(indicatorState)
+        var cursorPoint: CGPoint?
         defer {
             if opened {
                 if CGPreflightScreenCaptureAccess() && AXIsProcessTrusted() {
@@ -438,6 +484,7 @@ struct DesktopWorker {
                 throw failure("Could not create a pointer event")
             }
             move.post(tap: .cghidEventTap)
+            cursorPoint = point
             if action == "click" {
                 let button = command["button"] as? String ?? "left"
                 let types: (CGMouseButton, CGEventType, CGEventType)
@@ -491,9 +538,13 @@ struct DesktopWorker {
             event.post(tap: .cghidEventTap)
         default: throw failure("Unsupported desktop action")
         }
+        if cursorPoint == nil { cursorPoint = CGEvent(source: nil)?.location }
+        cursor(cursorPoint)
         // Input is already dispatched. Delay only the acknowledgement so the
         // non-focusing indicator remains human-visible before auto-observe.
         try? await Task.sleep(nanoseconds: minimumControllingVisibilityNanoseconds)
+        activity(.completed)
+        try? await Task.sleep(nanoseconds: minimumCompletedVisibilityNanoseconds)
         return ["dispatched": true]
     }
 
