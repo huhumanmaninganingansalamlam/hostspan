@@ -11,16 +11,22 @@ struct DesktopAvailabilityTest {
         let viewing = DesktopWorker.activityAppearance(.viewing)
         let controlling = DesktopWorker.activityAppearance(.controlling)
         let completed = DesktopWorker.activityAppearance(.completed)
+        let interrupted = DesktopWorker.activityAppearance(.interrupted)
         precondition(waiting.message == "HostSpan: Waiting")
         precondition(ready.message == "HostSpan: Ready")
         precondition(viewing.message == "HostSpan: Viewing")
         precondition(controlling.message == "HostSpan: Controlling")
         precondition(completed.message == "HostSpan: Done")
+        precondition(interrupted.message == "HostSpan: Interrupted")
         precondition(DesktopWorker.minimumControllingVisibilityNanoseconds == 250_000_000)
         precondition(DesktopWorker.minimumCompletedVisibilityNanoseconds == 200_000_000)
-        let symbols = [waiting.symbol, ready.symbol, viewing.symbol, controlling.symbol, completed.symbol]
-        precondition(symbols == ["hourglass", "display", "eye", "cursorarrow", "checkmark.circle"])
-        precondition(Set(symbols).count == 5)
+        precondition(DesktopWorker.minimumInterruptedVisibilityNanoseconds == 350_000_000)
+        precondition(DesktopWorker.isDoubleEscape(previous: 10.0, current: 10.5))
+        precondition(!DesktopWorker.isDoubleEscape(previous: 10.0, current: 11.0))
+        precondition(!DesktopWorker.isDoubleEscape(previous: nil, current: 10.0))
+        let symbols = [waiting.symbol, ready.symbol, viewing.symbol, controlling.symbol, completed.symbol, interrupted.symbol]
+        precondition(symbols == ["hourglass", "display", "eye", "cursorarrow", "checkmark.circle", "pause.circle"])
+        precondition(Set(symbols).count == 6)
         let sessions: [[String: Any]?] = [nil, [:], ["CGSSessionScreenIsLocked": false]]
         for session in sessions {
             try DesktopWorker.requireUnlockedDesktop(session)

@@ -296,7 +296,9 @@ namespace["activity"]("controlling")
 assert ("set_text", ("HostSpan: Controlling",)) in events
 namespace["activity"]("completed")
 assert ("set_text", ("HostSpan: Done",)) in events
-assert len([1 for name, _ in events if name == "shape_input_empty"]) == 10
+namespace["activity"]("interrupted")
+assert ("set_text", ("HostSpan: Interrupted",)) in events
+assert len([1 for name, _ in events if name == "shape_input_empty"]) == 12
 css = [args[0].decode("utf-8") for name, args in events if name == "load_from_data"]
 assert len(css) == 1 and "border-radius: 17px" in css[0]
 assert "@theme_bg_color" in css[0] and "@theme_fg_color" in css[0]
@@ -304,7 +306,8 @@ assert "rgba(23, 33, 47" not in css[0]
 assert "hostspan-access-accent" not in css[0]
 icons = [args[0] for name, args in events if name == "set_from_icon_name"]
 assert icons == ["content-loading-symbolic", "video-display-symbolic",
-                 "view-reveal-symbolic", "input-mouse-symbolic", "emblem-ok-symbolic"]
+                 "view-reveal-symbolic", "input-mouse-symbolic", "emblem-ok-symbolic",
+                 "process-stop-symbolic"]
 assert not any(name == "set_markup" for name, _ in events)
 assert not any(name in ("hide", "destroy") for name, _ in events)
 namespace["activity"]()
@@ -335,6 +338,36 @@ assert try_body.body[0].lineno < portal_start.lineno < approved_badge.lineno
 assert any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
            and node.func.id == "close_session" for handler in try_body.handlers
            for node in ast.walk(handler))
+
+
+# Local interruption shows Interrupted, dwells, emits the internal closed reason,
+# closes the portal session and stops the GLib loop.
+interrupt_node = next(node for node in source.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "local_interrupt")
+interrupt_code = compile(ast.Module(body=[interrupt_node], type_ignores=[]), "portal-worker.py", "exec")
+interrupt_events = []
+interrupt_namespace = {
+    "session": "existing-session",
+    "activity": lambda state: interrupt_events.append(("activity", state)),
+    "GLib": SimpleNamespace(MainContext=SimpleNamespace(default=lambda: SimpleNamespace(
+        pending=lambda: False, iteration=lambda may_block: None))),
+    "time": SimpleNamespace(sleep=lambda seconds: interrupt_events.append(("sleep", seconds))),
+    "MINIMUM_INTERRUPTED_VISIBLE_SECONDS": 0.35,
+    "json": __import__("json"),
+    "print": lambda value, **kwargs: interrupt_events.append(("print", __import__("json").loads(value))),
+    "close_session": lambda: interrupt_events.append(("close_session",)),
+    "loop": SimpleNamespace(quit=lambda: interrupt_events.append(("quit",))),
+}
+exec(interrupt_code, interrupt_namespace)
+assert interrupt_namespace["local_interrupt"]() is False
+assert interrupt_events == [
+    ("activity", "interrupted"), ("sleep", 0.35),
+    ("print", {"event": "closed", "reason": "local_interrupt"}),
+    ("close_session",), ("quit",),
+], interrupt_events
+interrupt_namespace["session"] = None
+interrupt_events.clear()
+assert interrupt_namespace["local_interrupt"]() is False and interrupt_events == []
 
 # Missing non-focusing display must prevent the badge and reject open.
 namespace["os"].environ.clear()

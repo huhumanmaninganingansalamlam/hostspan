@@ -76,7 +76,7 @@ public static class HostSpanInput {
         Send(new Input { data=new Data { mouse=new Mouse { flags=flags, data=unchecked((uint)delta) } } });
     }
 }
-public enum HostSpanActivityState { Ready, Viewing, Controlling, Completed }
+public enum HostSpanActivityState { Ready, Viewing, Controlling, Completed, Interrupted }
 
 public sealed class HostSpanStateIcon : System.Windows.Forms.Control {
     HostSpanActivityState state = HostSpanActivityState.Ready;
@@ -98,6 +98,7 @@ public sealed class HostSpanStateIcon : System.Windows.Forms.Control {
         if (value == HostSpanActivityState.Viewing) return SystemColors.Highlight;
         if (value == HostSpanActivityState.Controlling) return Color.FromArgb(196, 80, 0);
         if (value == HostSpanActivityState.Completed) return Color.FromArgb(46, 160, 67);
+        if (value == HostSpanActivityState.Interrupted) return Color.FromArgb(196, 48, 48);
         return SystemColors.GrayText;
     }
     protected override void OnPaint(System.Windows.Forms.PaintEventArgs e) {
@@ -128,6 +129,13 @@ public sealed class HostSpanStateIcon : System.Windows.Forms.Control {
                 using (var check = new Pen(color, 1.9f)) {
                     check.StartCap = LineCap.Round; check.EndCap = LineCap.Round; check.LineJoin = LineJoin.Round;
                     e.Graphics.DrawLines(check, new[] { new PointF(3f, 9f), new PointF(7.5f, 13.5f), new PointF(15f, 4.5f) });
+                }
+                return;
+            }
+            if (state == HostSpanActivityState.Interrupted) {
+                using (var brush = new SolidBrush(color)) {
+                    e.Graphics.FillRectangle(brush, 5f, 3.5f, 3.5f, 11f);
+                    e.Graphics.FillRectangle(brush, 10.5f, 3.5f, 3.5f, 11f);
                 }
                 return;
             }
@@ -248,6 +256,7 @@ public sealed class HostSpanActivity : System.Windows.Forms.Form {
         if (state == HostSpanActivityState.Viewing) return "HostSpan: Viewing";
         if (state == HostSpanActivityState.Controlling) return "HostSpan: Controlling";
         if (state == HostSpanActivityState.Completed) return "HostSpan: Done";
+        if (state == HostSpanActivityState.Interrupted) return "HostSpan: Interrupted";
         return "HostSpan: Ready";
     }
     public static void SetState(HostSpanActivityState state) {
@@ -303,6 +312,67 @@ public sealed class HostSpanActivity : System.Windows.Forms.Form {
             }));
     }
 }
+
+public static class HostSpanInterrupt {
+    public const int MinimumInterruptedVisibilityMilliseconds = 350;
+    public const int DoubleEscapeWindowMilliseconds = 800;
+    delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+    [StructLayout(LayoutKind.Sequential)] struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public UIntPtr extraInfo; }
+    [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public UIntPtr wParam, lParam; public uint time; public int x, y; }
+    [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SetWindowsHookEx(int idHook, HookProc callback, IntPtr instance, uint threadId);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int nCode, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+    [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
+    static HookProc callback;
+    static IntPtr hook = IntPtr.Zero;
+    static System.Threading.Thread thread;
+    static volatile bool active;
+    static long lastEscape;
+    public static bool IsDoubleEscape(long previous, long current) {
+        return previous > 0 && current >= previous && current - previous <= DoubleEscapeWindowMilliseconds;
+    }
+    static long NowMilliseconds() { return DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond; }
+    static IntPtr Hook(int nCode, IntPtr wParam, IntPtr lParam) {
+        if (nCode >= 0 && wParam == (IntPtr)0x0100) {
+            var data = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+            // Ignore HostSpan's own injected input so only local physical Esc presses interrupt.
+            if (data.vkCode == 0x1B && (data.flags & 0x10) == 0) {
+                long now = NowMilliseconds();
+                if (IsDoubleEscape(lastEscape, now)) {
+                    lastEscape = 0;
+                    if (active) {
+                        active = false;
+                        System.Threading.ThreadPool.QueueUserWorkItem(delegate { Trigger(); });
+                    }
+                } else { lastEscape = now; }
+            }
+        }
+        return CallNextHookEx(hook, nCode, wParam, lParam);
+    }
+    static void Trigger() {
+        HostSpanActivity.SetState(HostSpanActivityState.Interrupted);
+        System.Threading.Thread.Sleep(MinimumInterruptedVisibilityMilliseconds);
+        Console.WriteLine("{\"event\":\"closed\",\"reason\":\"local_interrupt\"}");
+        Console.Out.Flush();
+        HostSpanActivity.CloseIndicator();
+        Environment.Exit(0);
+    }
+    public static void Start() {
+        if (active) return;
+        active = true;
+        callback = Hook;
+        thread = new System.Threading.Thread(delegate() {
+            hook = SetWindowsHookEx(13, callback, GetModuleHandle(null), 0);
+            if (hook == IntPtr.Zero) { active = false; return; }
+            MSG msg;
+            while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) { }
+        });
+        thread.IsBackground = true;
+        thread.Start();
+    }
+    public static void Stop() { active = false; }
+}
 '@
 [void][HostSpanInput]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
 $opened = $false
@@ -341,13 +411,14 @@ function Geometry {
 
 function Dispatch($command) {
     $action = $command.action
-    if ($action -eq 'close') { $script:opened=$false; [HostSpanActivity]::HideIndicator(); return @{closed=$true} }
+    if ($action -eq 'close') { $script:opened=$false; [HostSpanInterrupt]::Stop(); [HostSpanActivity]::HideIndicator(); return @{closed=$true} }
     if ($action -eq 'open') {
         AssertInteractiveDesktop
         $geometry=Geometry
         # Fail closed if the session cannot show a non-focusing access badge.
         [HostSpanActivity]::SetState([HostSpanActivityState]::Ready)
         $script:opened=$true
+        [HostSpanInterrupt]::Start()
         return $geometry
     }
     if (-not $opened) { throw 'Desktop session is closed' }

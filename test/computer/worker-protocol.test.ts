@@ -23,6 +23,12 @@ describe("private desktop JSON-lines wire contract", () => {
 			kind: "closed",
 		});
 		expect(
+			parseDesktopWorkerReply('{"event":"closed","reason":"local_interrupt"}'),
+		).toEqual({
+			kind: "closed",
+			reason: "local_interrupt",
+		});
+		expect(
 			parseDesktopWorkerReply(
 				JSON.stringify({
 					id: requestId,
@@ -88,6 +94,7 @@ describe("private desktop JSON-lines wire contract", () => {
 			"null",
 			"[]",
 			'{"event":"unknown"}',
+			'{"event":"closed","reason":"other"}',
 			'{"event":"permission_required","permission":"root"}',
 			JSON.stringify({ id: requestId, result: { image: 1 } }),
 			JSON.stringify({ id: requestId, result: { mime_type: "text/plain" } }),

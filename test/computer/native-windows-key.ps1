@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $tokens=$null; $errors=$null
 $source=Join-Path $PSScriptRoot '../../src/computer/native-windows.ps1'
 $sourceText=[System.IO.File]::ReadAllText((Resolve-Path $source))
-foreach ($expected in @('HostSpan has screen access','HostSpan is viewing this screen','HostSpan is controlling this screen','HostSpanActivityState.Viewing','HostSpanActivityState.Controlling','HostSpanStateIcon','SystemColors.Window','SystemInformation.HighContrast','AccessibleRole.Graphic','new Rectangle(area.Right - 328, area.Top + 8, 320, 40)','RoundedRectangle','MinimumControllingVisibilityMilliseconds = 250','Thread]::Sleep($MinimumControllingVisibilityMilliseconds)')) {
+foreach ($expected in @('HostSpan: Ready','HostSpan: Viewing','HostSpan: Controlling','HostSpan: Done','HostSpan: Interrupted','HostSpanActivityState.Viewing','HostSpanActivityState.Controlling','HostSpanActivityState.Interrupted','HostSpanStateIcon','SystemColors.Window','SystemInformation.HighContrast','AccessibleRole.Graphic','new Rectangle(area.Right - 248, area.Top + 8, 236, 34)','RoundedRectangle','MinimumControllingVisibilityMilliseconds = 250','Thread]::Sleep($MinimumControllingVisibilityMilliseconds)','HostSpanInterrupt')) {
     if (-not $sourceText.Contains($expected)) { throw "Missing indicator contract: $expected" }
 }
 foreach ($forbidden in @('SESSION OPEN','IN USE - Agent','Screen access available','Computer access','Screen access is on','statusPhase','statusMarker','heading.Text = "HOSTSPAN"','return "INPUT"','FromArgb(23, 33, 47)','FillRectangle(accent')) {
@@ -26,7 +26,7 @@ public static class HostSpanInput {
     public static void Key(ushort key, bool up) { Record("key", key, up); }
     public static void ScanKey(ushort key, bool up) { Record("scan", key, up); }
 }
-public enum HostSpanActivityState { Ready, Viewing, Controlling }
+public enum HostSpanActivityState { Ready, Viewing, Controlling, Completed, Interrupted }
 public static class HostSpanActivity {
     public static readonly List<string> Events = new List<string>();
     public static bool FailNextOpen;
@@ -35,6 +35,11 @@ public static class HostSpanActivity {
         if (state == HostSpanActivityState.Ready && FailNextOpen) { FailNextOpen = false; throw new InvalidOperationException("badge-unavailable"); }
     }
     public static void HideIndicator() { Events.Add("hide"); }
+    public static void ShowCursorAt(int x, int y) { Events.Add("cursor"); }
+}
+public static class HostSpanInterrupt {
+    public static void Start() { }
+    public static void Stop() { }
 }
 '@
 . ([scriptblock]::Create($dispatch.Extent.Text))

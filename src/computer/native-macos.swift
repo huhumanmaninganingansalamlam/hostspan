@@ -14,12 +14,15 @@ struct DesktopWorker {
         case viewing
         case controlling
         case completed
+        case interrupted
     }
 
     // Keep successful input visible across multiple display refreshes before the
     // parent's automatic follow-up observation changes the state to viewing.
     static let minimumControllingVisibilityNanoseconds: UInt64 = 250_000_000
     static let minimumCompletedVisibilityNanoseconds: UInt64 = 200_000_000
+    static let minimumInterruptedVisibilityNanoseconds: UInt64 = 350_000_000
+    static let doubleEscapeWindowSeconds: TimeInterval = 0.8
 
     static var opened = false
     static var displayID = CGMainDisplayID()
@@ -29,6 +32,8 @@ struct DesktopWorker {
     @MainActor static var activityIcon: NSImageView?
     @MainActor static var cursorPanel: NSPanel?
     @MainActor static var accessMonitor: Timer?
+    @MainActor static var escapeMonitor: Any?
+    @MainActor static var lastEscapeTimestamp: TimeInterval?
 
     final class CursorRingView: NSView {
         override func draw(_ dirtyRect: NSRect) {
@@ -80,6 +85,7 @@ struct DesktopWorker {
         case .viewing: return ("HostSpan: Viewing", "eye")
         case .controlling: return ("HostSpan: Controlling", "cursorarrow")
         case .completed: return ("HostSpan: Done", "checkmark.circle")
+        case .interrupted: return ("HostSpan: Interrupted", "pause.circle")
         }
     }
 
@@ -90,6 +96,7 @@ struct DesktopWorker {
         case .viewing: return .systemBlue
         case .controlling: return .systemOrange
         case .completed: return .systemGreen
+        case .interrupted: return .systemRed
         }
     }
 
@@ -247,14 +254,39 @@ struct DesktopWorker {
         NSError(domain: "HostSpanDesktop", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
+    static func isDoubleEscape(previous: TimeInterval?, current: TimeInterval) -> Bool {
+        guard let previous else { return false }
+        return current >= previous && current - previous <= doubleEscapeWindowSeconds
+    }
+
     @MainActor
     static func closeSession() {
         accessMonitor?.invalidate()
         accessMonitor = nil
+        if let monitor = escapeMonitor { NSEvent.removeMonitor(monitor) }
+        escapeMonitor = nil
+        lastEscapeTimestamp = nil
         opened = false
         capture?.cancel()
         capture = nil
         activity(nil)
+    }
+
+    @MainActor
+    static func interruptSession() {
+        guard opened else { return }
+        opened = false
+        accessMonitor?.invalidate()
+        accessMonitor = nil
+        capture?.cancel()
+        capture = nil
+        cursor(nil)
+        activity(.interrupted)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: minimumInterruptedVisibilityNanoseconds)
+            send(["event": "closed", "reason": "local_interrupt"])
+            shutdown()
+        }
     }
 
     // Keep the idle badge honest even between calls. A revoked grant closes
@@ -300,6 +332,20 @@ struct DesktopWorker {
         }
         RunLoop.main.add(monitor, forMode: .common)
         accessMonitor = monitor
+        if escapeMonitor == nil {
+            escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+                guard event.keyCode == 53 else { return }
+                Task { @MainActor in
+                    guard opened else { return }
+                    if isDoubleEscape(previous: lastEscapeTimestamp, current: event.timestamp) {
+                        lastEscapeTimestamp = nil
+                        interruptSession()
+                    } else {
+                        lastEscapeTimestamp = event.timestamp
+                    }
+                }
+            }
+        }
     }
 
     @MainActor

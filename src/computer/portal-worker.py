@@ -6,6 +6,7 @@ import json
 import math
 import os
 import select
+import signal
 import sys
 import threading
 import time
@@ -51,6 +52,7 @@ last_cursor_position = None
 # for a person (or a display refresh) to see it.
 MINIMUM_CONTROLLING_VISIBLE_SECONDS = 0.25
 MINIMUM_COMPLETED_VISIBLE_SECONDS = 0.2
+MINIMUM_INTERRUPTED_VISIBLE_SECONDS = 0.35
 
 
 def enforce_x11_click_through(window):
@@ -203,6 +205,7 @@ def activity(state=None):
         "viewing": ("HostSpan: Viewing", "view-reveal-symbolic"),
         "controlling": ("HostSpan: Controlling", "input-mouse-symbolic"),
         "completed": ("HostSpan: Done", "emblem-ok-symbolic"),
+        "interrupted": ("HostSpan: Interrupted", "process-stop-symbolic"),
     }
     if state not in states:
         raise ValueError("Unknown screen access indicator state")
@@ -440,6 +443,21 @@ def session_closed(*unused):
     print(json.dumps({"event": "closed"}), flush=True)
     close_session()
     loop.quit()
+
+
+def local_interrupt(*unused):
+    """Show Interrupted briefly, then end the session for a fresh consent cycle."""
+    if not session:
+        return False
+    activity("interrupted")
+    context = GLib.MainContext.default()
+    while context.pending():
+        context.iteration(False)
+    time.sleep(MINIMUM_INTERRUPTED_VISIBLE_SECONDS)
+    print(json.dumps({"event": "closed", "reason": "local_interrupt"}), flush=True)
+    close_session()
+    loop.quit()
+    return False
 
 
 def open_session():
@@ -688,6 +706,9 @@ def read_commands():
         GLib.idle_add(reply, command)
 
 
+# Local interruption hook: `kill -USR1 <worker-pid>` ends the session with a
+# visible Interrupted state. The portal's OS Closed signal remains separate.
+GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, local_interrupt)
 threading.Thread(target=read_commands, daemon=True).start()
 try:
     loop.run()

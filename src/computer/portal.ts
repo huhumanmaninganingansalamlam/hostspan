@@ -143,7 +143,10 @@ export class PortalDesktop {
             continue;
           }
           if (reply.kind === "closed") {
-            this.fail(new Error("Desktop sharing ended."));
+            this.fail(reply.reason === "local_interrupt"
+              ? new HostSpanError("INTERNAL_ERROR", "Desktop session was interrupted locally.", false,
+                { reason: "desktop_interrupted" })
+              : new Error("Desktop sharing ended."));
             return;
           }
           const pending = this.pending.get(reply.id);

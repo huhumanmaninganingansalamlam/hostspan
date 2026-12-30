@@ -274,6 +274,42 @@ it.skipIf(process.platform !== "linux")("discovers the login session environment
   }
 });
 
+
+it.skipIf(process.platform !== "linux")("ends the session with interrupted diagnostics when the local user barges in", async () => {
+  vi.stubEnv("XDG_SESSION_TYPE", "wayland");
+  const db = openDatabase(":memory:");
+  const worker = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(),
+  });
+  worker.stdin.on("data", (data: Buffer) => {
+    const command = JSON.parse(data.toString()) as Record<string, unknown>;
+    queueMicrotask(() => worker.stdout.write(`${JSON.stringify({ id: command.id, result: { pipewire_node_id: 93 } })}\n`));
+  });
+  vi.mocked(spawn).mockImplementation(() => worker as unknown as ChildProcessWithoutNullStreams);
+  const desktop = new PortalDesktop(new OperationsRepo(db));
+  try {
+    const opened = await desktop.run({ action: "open" });
+    await Promise.resolve();
+    expect(desktop.status()).toMatchObject({ state: "ready", session_id: opened.session_id });
+    worker.stdout.write('{"event":"closed","reason":"local_interrupt"}\n');
+    expect(desktop.status()).toMatchObject({
+      state: "failed",
+      message: expect.stringContaining("interrupted locally"),
+      error_details: { reason: "desktop_interrupted" },
+    });
+    expect(desktop.status()).not.toHaveProperty("next_action");
+    expect(worker.kill).toHaveBeenCalledOnce();
+    await expect(desktop.run({ action: "observe", session_id: opened.session_id })).rejects.toMatchObject({
+      code: "INTERNAL_ERROR",
+      details: { reason: "desktop_interrupted" },
+    });
+  } finally {
+    desktop.dispose();
+    db.close();
+    vi.unstubAllEnvs();
+  }
+});
+
 it.skipIf(process.platform !== "linux")("keeps a timed-out observation alive, consumes its late reply once, and still closes explicitly", async () => {
   vi.useFakeTimers();
   vi.stubEnv("XDG_SESSION_TYPE", "wayland");
