@@ -84,7 +84,7 @@ export async function startDesktopApplication({
 							error instanceof Error ? error.message : String(error);
 						// A background login failure belongs in the dashboard, not in a
 						// modal that can remain open after the daemon later becomes ready.
-						if (process.platform === "darwin") {
+						if (loginLaunch) {
 							process.stderr.write(
 								`HostSpan login daemon start failed: ${message}\n`,
 							);
