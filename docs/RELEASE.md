@@ -9,6 +9,7 @@ Entries describe versioned behavior. Publication is established by the correspon
 - Refine the desktop activity indicator with compact `HostSpan: Waiting`, `Ready`, `Viewing`, `Controlling`, `Done`, and `Interrupted` states, and show a nonactivating agent cursor ring at pointer actions.
 - Let a local user interrupt an active desktop session: two Escape presses on macOS or Windows, or `SIGUSR1` to the Linux portal worker. The indicator shows `Interrupted` briefly and the session closes for a fresh consent cycle.
 - The public MCP contract remains `hostspan-v3.5` with 12 tools. Configuration, database, scopes, and CLI exit codes are unchanged.
+- Refresh test and packaging dependencies to patched releases (including `vite`, `glob`, `minimatch`, `tar`, `js-yaml`, `semver`, `hono`, and pnpm 12.10.0); `pnpm audit:all` reports no known vulnerabilities.
 - Known limits: physical double-Escape was not exercised on real Windows/macOS hardware; Wayland global Escape is not implemented (only the Linux worker `SIGUSR1` hook); OS-level mouse/keyboard takeover detection is not implemented.
 
 ## 0.13.3

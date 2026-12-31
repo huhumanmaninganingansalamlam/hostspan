@@ -12,7 +12,7 @@ Report vulnerabilities privately following [SECURITY.md](SECURITY.md). For publi
 
 ## Local setup and verification
 
-Use Node.js 22+, Corepack, pnpm 12.4.2 and the native prerequisites for the target operating system:
+Use Node.js 22+, Corepack, pnpm 12.10.0 and the native prerequisites for the target operating system:
 
 ```bash
 corepack enable

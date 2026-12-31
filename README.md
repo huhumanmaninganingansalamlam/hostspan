@@ -11,7 +11,7 @@ HostSpan is a terminal-first Model Context Protocol (MCP) gateway for approved l
 
 ## Get started
 
-The source/portable CLI requires Node.js 22+ and pnpm 12.4.2. The packaged desktop app includes its Node/Electron runtime and ripgrep. HostSpan supports Linux x64, Windows x64, and macOS x64/arm64 core paths; platform-specific desktop control requires a logged-in supported OS session.
+The source/portable CLI requires Node.js 22+ and pnpm 12.10.0. The packaged desktop app includes its Node/Electron runtime and ripgrep. HostSpan supports Linux x64, Windows x64, and macOS x64/arm64 core paths; platform-specific desktop control requires a logged-in supported OS session.
 
 ```bash
 corepack enable
