@@ -84,7 +84,7 @@ The `--platform`, `--arch`, and `--out-dir` overrides are for static package val
 
 ## Release build and signing
 
-[The release build](../.github/workflows/release.yml) runs on a pushed version tag. To rebuild an unpublished tag, use `gh workflow run release.yml --ref vX.Y.Z`. The tag must match `package.json` and point to a commit on `main`. Update the package version, `src/version.ts` and [release notes](RELEASE.md) together. Keep published tags immutable.
+[The release build](../.github/workflows/release.yml) runs on a pushed version tag. To rebuild an unpublished tag, use `gh workflow run release.yml --ref vX.Y.Z`. The tag must match `package.json` and point to a commit on `main`. Update the package version, `src/version.ts`, the current version references in `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, `docs/MCP_V4_DESIGN.md`, and `.github/ISSUE_TEMPLATE/bug_report.yml`, and [release notes](RELEASE.md) together; `pnpm check:docs` verifies the canonical current-contract references. Keep published tags immutable.
 
 After the native build and installed-package checks pass, the workflow retains the nine packages and a sorted `SHA256SUMS.txt` as Actions artifacts for 14 days. Tagging ends here. A separate [publish workflow](../.github/workflows/publish.yml) on `main` verifies the signature and hashes against those exact artifacts before creating the GitHub Release. Expired artifacts require a fresh build and signature. Tags with a hyphen produce prereleases.
 
@@ -117,7 +117,7 @@ sha256sum --check --ignore-missing --strict SHA256SUMS.txt
 
 ### OS signing status
 
-Releases through v0.13.2 have no detached manifest signature from this workflow. The new signature covers the download hashes. Windows Authenticode, Apple Developer ID signing and notarization remain unconfigured. SmartScreen and Gatekeeper can still warn. Local builds and ordinary CI require no signing credentials.
+Releases through v0.13.2 had no detached manifest signature from this workflow; starting with v0.13.3 the detached signature covers the download hashes. Windows Authenticode, Apple Developer ID signing and notarization remain unconfigured. SmartScreen and Gatekeeper can still warn. Local builds and ordinary CI require no signing credentials.
 
 ## Platform scope
 

@@ -290,20 +290,28 @@ export async function startDaemon(
 ): Promise<{ running: boolean; pid: number | null }> {
   const current = daemonStatus(configPath);
   if (current.running) return { running: true, pid: current.pid };
-  const child = spawn(nodePath, [resolve(cliPath), "serve", "--config", resolve(configPath)], {
-    detached: true,
-    stdio: "ignore",
-    env: {
-      ...process.env,
-      ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
-    },
-  });
+  const deadline = Date.now() + startupTimeoutMs;
   let launchError: NodeJS.ErrnoException | undefined;
   let exitedBeforeReady: { code: number | null; signal: NodeJS.Signals | null } | undefined;
-  child.once("error", (error) => { launchError = error as NodeJS.ErrnoException; });
-  child.once("exit", (code, signal) => { exitedBeforeReady = { code, signal }; });
-  child.unref();
-  const deadline = Date.now() + startupTimeoutMs;
+  let lastExit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+  const spawnAttempt = () => {
+    exitedBeforeReady = undefined;
+    const child = spawn(nodePath, [resolve(cliPath), "serve", "--config", resolve(configPath)], {
+      detached: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+      },
+    });
+    child.once("error", (error) => { launchError = error as NodeJS.ErrnoException; });
+    child.once("exit", (code, signal) => {
+      exitedBeforeReady = { code, signal };
+      lastExit = { code, signal };
+    });
+    child.unref();
+  };
+  spawnAttempt();
   while (Date.now() < deadline) {
     const status = daemonStatus(configPath);
     if (status.running) return { running: true, pid: status.pid };
@@ -314,13 +322,25 @@ export async function startDaemon(
       });
     }
     if (exitedBeforeReady) {
-      throw new HostSpanError("TARGET_NOT_READY", "HostSpan daemon exited before becoming ready. Check the daemon configuration and local logs.", false, {
-        reason: "daemon_exited_during_startup",
-      });
+      // A cold login can start HostSpan before the selected listen address
+      // (for example a Tailscale IP) is assigned. Retry within the bounded
+      // startup window instead of treating one early exit as final.
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await sleep(Math.min(500, remaining));
+      const retryStatus = daemonStatus(configPath);
+      if (retryStatus.running) return { running: true, pid: retryStatus.pid };
+      spawnAttempt();
     }
     await sleep(50);
   }
   const final = daemonStatus(configPath);
+  if (final.running) return { running: true, pid: final.pid };
+  if (lastExit && !launchError) {
+    throw new HostSpanError("TARGET_NOT_READY", "HostSpan daemon exited before becoming ready. Check the daemon configuration and local logs.", false, {
+      reason: "daemon_exited_during_startup",
+    });
+  }
   return { running: final.running, pid: final.pid };
 }
 

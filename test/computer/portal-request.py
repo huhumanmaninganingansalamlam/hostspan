@@ -143,6 +143,9 @@ for action in ("observe", "move", "click", "key", "text", "scroll", "open", "clo
             return {"dispatched": True}
         namespace = {"session": "existing-session", "activity": lambda active: events.append(active),
                      "dispatch": dispatch, "hold_controlling_visible": lambda: events.append("hold"),
+                     "cursor_overlay": lambda *args: events.append("cursor"),
+                     "MINIMUM_COMPLETED_VISIBLE_SECONDS": 0.2,
+                     "time": SimpleNamespace(sleep=lambda seconds: events.append(("sleep", seconds))),
                      "PortalRequestError": RuntimeError,
                      "json": __import__("json"), "print": lambda *args, **kwargs: None}
         # The fake ordinary failure carries no structured portal details.
@@ -156,7 +159,7 @@ for action in ("observe", "move", "click", "key", "text", "scroll", "open", "clo
         elif fails:
             expected = ["controlling", "dispatch", "ready"]
         else:
-            expected = ["controlling", "dispatch", "hold", "ready"]
+            expected = ["controlling", "dispatch", "cursor", "hold", "completed", ("sleep", 0.2), "ready"]
         assert events == expected, (action, fails, events)
 
 # The visibility dwell must paint pending GTK work and delay only successful input.
@@ -260,7 +263,7 @@ class Widget:
     def get_style_context(self):
         return self
 namespace = {"activity_window": None, "activity_label": None, "activity_icon": None,
-             "activity_card": None,
+             "activity_card": None, "cursor_window": None, "cursor_area": None,
              "Gtk": SimpleNamespace(Window=Widget, Label=Widget, Image=Widget, Box=Widget, CssProvider=Widget,
                                     StyleContext=SimpleNamespace(add_provider_for_screen=lambda *args: None),
                                     STYLE_PROVIDER_PRIORITY_APPLICATION=600,
@@ -278,28 +281,33 @@ namespace = {"activity_window": None, "activity_label": None, "activity_icon": N
              "os": SimpleNamespace(environ={"DISPLAY": ":0"})}
 exec(activity_code, namespace)
 namespace["activity"]("waiting")
-assert ("set_text", ("Waiting to share screen with HostSpan",)) in events
+assert ("set_text", ("HostSpan: Waiting",)) in events
 namespace["activity"]("ready")
 assert ("set_accept_focus", (False,)) in events
 assert ("set_pass_through", (True,)) in events
-assert ("set_default_size", (320, 40)) in events
+assert ("set_default_size", (236, 34)) in events
 assert ("set_resizable", (False,)) in events
 assert ("set_app_paintable", (True,)) in events
-assert ("move", (1038, 8)) in events
-assert ("set_text", ("HostSpan has screen access",)) in events
+assert ("move", (1118, 8)) in events
+assert ("set_text", ("HostSpan: Ready",)) in events
 namespace["activity"]("viewing")
-assert ("set_text", ("HostSpan is viewing this screen",)) in events
+assert ("set_text", ("HostSpan: Viewing",)) in events
 namespace["activity"]("controlling")
-assert ("set_text", ("HostSpan is controlling this screen",)) in events
-assert len([1 for name, _ in events if name == "shape_input_empty"]) == 8
+assert ("set_text", ("HostSpan: Controlling",)) in events
+namespace["activity"]("completed")
+assert ("set_text", ("HostSpan: Done",)) in events
+namespace["activity"]("interrupted")
+assert ("set_text", ("HostSpan: Interrupted",)) in events
+assert len([1 for name, _ in events if name == "shape_input_empty"]) == 12
 css = [args[0].decode("utf-8") for name, args in events if name == "load_from_data"]
-assert len(css) == 1 and "border-radius: 8px" in css[0]
+assert len(css) == 1 and "border-radius: 17px" in css[0]
 assert "@theme_bg_color" in css[0] and "@theme_fg_color" in css[0]
 assert "rgba(23, 33, 47" not in css[0]
 assert "hostspan-access-accent" not in css[0]
 icons = [args[0] for name, args in events if name == "set_from_icon_name"]
 assert icons == ["content-loading-symbolic", "video-display-symbolic",
-                 "view-reveal-symbolic", "input-mouse-symbolic"]
+                 "view-reveal-symbolic", "input-mouse-symbolic", "emblem-ok-symbolic",
+                 "process-stop-symbolic"]
 assert not any(name == "set_markup" for name, _ in events)
 assert not any(name in ("hide", "destroy") for name, _ in events)
 namespace["activity"]()
@@ -330,6 +338,36 @@ assert try_body.body[0].lineno < portal_start.lineno < approved_badge.lineno
 assert any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
            and node.func.id == "close_session" for handler in try_body.handlers
            for node in ast.walk(handler))
+
+
+# Local interruption shows Interrupted, dwells, emits the internal closed reason,
+# closes the portal session and stops the GLib loop.
+interrupt_node = next(node for node in source.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "local_interrupt")
+interrupt_code = compile(ast.Module(body=[interrupt_node], type_ignores=[]), "portal-worker.py", "exec")
+interrupt_events = []
+interrupt_namespace = {
+    "session": "existing-session",
+    "activity": lambda state: interrupt_events.append(("activity", state)),
+    "GLib": SimpleNamespace(MainContext=SimpleNamespace(default=lambda: SimpleNamespace(
+        pending=lambda: False, iteration=lambda may_block: None))),
+    "time": SimpleNamespace(sleep=lambda seconds: interrupt_events.append(("sleep", seconds))),
+    "MINIMUM_INTERRUPTED_VISIBLE_SECONDS": 0.35,
+    "json": __import__("json"),
+    "print": lambda value, **kwargs: interrupt_events.append(("print", __import__("json").loads(value))),
+    "close_session": lambda: interrupt_events.append(("close_session",)),
+    "loop": SimpleNamespace(quit=lambda: interrupt_events.append(("quit",))),
+}
+exec(interrupt_code, interrupt_namespace)
+assert interrupt_namespace["local_interrupt"]() is False
+assert interrupt_events == [
+    ("activity", "interrupted"), ("sleep", 0.35),
+    ("print", {"event": "closed", "reason": "local_interrupt"}),
+    ("close_session",), ("quit",),
+], interrupt_events
+interrupt_namespace["session"] = None
+interrupt_events.clear()
+assert interrupt_namespace["local_interrupt"]() is False and interrupt_events == []
 
 # Missing non-focusing display must prevent the badge and reject open.
 namespace["os"].environ.clear()

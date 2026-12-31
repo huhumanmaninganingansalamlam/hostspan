@@ -221,6 +221,95 @@ it("uses the native helper with the same session, observation and cancellation c
   }
 });
 
+
+it.skipIf(process.platform !== "linux")("discovers the login session environment when opening and fails closed with diagnostics", async () => {
+  const db = openDatabase(":memory:");
+  const commands: Array<Record<string, unknown>> = [];
+  const worker = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(),
+  });
+  worker.stdin.on("data", (data: Buffer) => {
+    const command = JSON.parse(data.toString()) as Record<string, unknown>;
+    commands.push(command);
+    queueMicrotask(() => worker.stdout.write(`${JSON.stringify({ id: command.id, result: { pipewire_node_id: 91 } })}\n`));
+  });
+  vi.mocked(spawn).mockImplementation(() => worker as unknown as ChildProcessWithoutNullStreams);
+  vi.stubEnv("XDG_SESSION_TYPE", "");
+  vi.stubEnv("WAYLAND_DISPLAY", "");
+  vi.stubEnv("DISPLAY", "");
+  const discovered = {
+    env: { ...process.env, XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" },
+    supported: true,
+    source: "systemd-user" as const,
+    diagnostics: { source: "systemd-user" as const, base_missing: ["XDG_SESSION_TYPE", "WAYLAND_DISPLAY", "DISPLAY"],
+      discovered: ["XDG_SESSION_TYPE", "WAYLAND_DISPLAY", "DISPLAY"], missing: [], systemd_ok: true, proc_candidates: 0 },
+  };
+  let calls = 0;
+  const desktop = new PortalDesktop(new OperationsRepo(db), "wayland-portal", () => {
+    calls += 1;
+    return calls === 1 ? discovered : { ...discovered, supported: false, source: "process",
+      diagnostics: { ...discovered.diagnostics, systemd_ok: false, systemd_error: "Failed to connect to bus", missing: ["XDG_SESSION_TYPE", "WAYLAND_DISPLAY", "DISPLAY"] } };
+  });
+  try {
+    const opened = await desktop.run({ action: "open" });
+    expect(opened).toMatchObject({ state: "awaiting_consent" });
+    expect(calls).toBe(1);
+    expect(vi.mocked(spawn)).toHaveBeenCalledWith("/usr/bin/python3", expect.any(Array), expect.objectContaining({
+      env: expect.objectContaining({ XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" }),
+    }));
+    const closed = await desktop.run({ action: "close", session_id: opened.session_id });
+    expect(closed).toMatchObject({ closed: true });
+    await expect(desktop.run({ action: "open" })).rejects.toMatchObject({
+      code: "POLICY_UNENFORCEABLE",
+      retryable: false,
+      details: { reason: "linux_session_environment_unavailable",
+        diagnostics: { systemd_ok: false, systemd_error: "Failed to connect to bus" } },
+    });
+    expect(desktop.status()).toMatchObject({ state: "failed" });
+    expect(desktop.status().error_details).toMatchObject({ reason: "linux_session_environment_unavailable" });
+  } finally {
+    desktop.dispose();
+    db.close();
+    vi.unstubAllEnvs();
+  }
+});
+
+
+it.skipIf(process.platform !== "linux")("ends the session with interrupted diagnostics when the local user barges in", async () => {
+  vi.stubEnv("XDG_SESSION_TYPE", "wayland");
+  const db = openDatabase(":memory:");
+  const worker = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(),
+  });
+  worker.stdin.on("data", (data: Buffer) => {
+    const command = JSON.parse(data.toString()) as Record<string, unknown>;
+    queueMicrotask(() => worker.stdout.write(`${JSON.stringify({ id: command.id, result: { pipewire_node_id: 93 } })}\n`));
+  });
+  vi.mocked(spawn).mockImplementation(() => worker as unknown as ChildProcessWithoutNullStreams);
+  const desktop = new PortalDesktop(new OperationsRepo(db));
+  try {
+    const opened = await desktop.run({ action: "open" });
+    await Promise.resolve();
+    expect(desktop.status()).toMatchObject({ state: "ready", session_id: opened.session_id });
+    worker.stdout.write('{"event":"closed","reason":"local_interrupt"}\n');
+    expect(desktop.status()).toMatchObject({
+      state: "failed",
+      message: expect.stringContaining("interrupted locally"),
+      error_details: { reason: "desktop_interrupted" },
+    });
+    expect(desktop.status()).not.toHaveProperty("next_action");
+    expect(worker.kill).toHaveBeenCalledOnce();
+    await expect(desktop.run({ action: "observe", session_id: opened.session_id })).rejects.toMatchObject({
+      code: "INTERNAL_ERROR",
+      details: { reason: "desktop_interrupted" },
+    });
+  } finally {
+    desktop.dispose();
+    db.close();
+    vi.unstubAllEnvs();
+  }
+});
+
 it.skipIf(process.platform !== "linux")("keeps a timed-out observation alive, consumes its late reply once, and still closes explicitly", async () => {
   vi.useFakeTimers();
   vi.stubEnv("XDG_SESSION_TYPE", "wayland");

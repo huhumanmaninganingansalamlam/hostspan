@@ -1,6 +1,6 @@
 # HostSpan repository map for coding agents
 
-HostSpan is a modular TypeScript MCP gateway for explicitly authorized local targets and consented desktop control. **Current public contract:** `hostspan-v3.5`, 12 tools, Node.js 22+, package version `0.13.3`. The source and tests are authoritative.
+HostSpan is a modular TypeScript MCP gateway for explicitly authorized local targets and consented desktop control. **Current public contract:** `hostspan-v3.5`, 12 tools, Node.js 22+, package version `0.14.0`. The source and tests are authoritative.
 
 ## Open the right owner first
 

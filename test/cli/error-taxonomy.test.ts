@@ -65,6 +65,30 @@ describe("CLI error taxonomy", () => {
     await expect(startDaemon(configPath, "index.js", join(dirname(configPath), "missing-node-runtime")))
       .rejects.toMatchObject({ details: { reason: "daemon_spawn_failed" } });
   });
+
+  it("retries a daemon that exits early during its startup window", async () => {
+    const configPath = configFixture();
+    const root = dirname(configPath);
+    const marker = join(root, "start-attempts.txt");
+    const script = join(root, "flaky-daemon.mjs");
+    const pidFile = join(root, "data", "hostspan.pid");
+    writeFileSync(script, `import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";\n` +
+      `mkdirSync(${JSON.stringify(join(root, "data"))}, { recursive: true });\n` +
+      `const marker = ${JSON.stringify(marker)};\n` +
+      `const pidFile = ${JSON.stringify(pidFile)};\n` +
+      `if (!existsSync(marker)) { writeFileSync(marker, "1\\n"); process.exit(1); }\n` +
+      `appendFileSync(marker, "2\\n");\n` +
+      `writeFileSync(pidFile, process.pid + "\\n");\n` +
+      `setInterval(() => {}, 1000);\n`);
+    const started = await startDaemon(configPath, script, process.execPath, 2_500);
+    try {
+      expect(started).toMatchObject({ running: true });
+      expect(readFileSync(marker, "utf8")).toBe("1\n2\n");
+    } finally {
+      if (started.pid) process.kill(started.pid, "SIGTERM");
+    }
+  });
+
   it("does not treat another user\u0027s inaccessible PID as a running daemon", () => {
     const configPath = configFixture();
     writeDaemonPid(configPath, 424_242);
