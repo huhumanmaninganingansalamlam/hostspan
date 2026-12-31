@@ -1,6 +1,6 @@
 # Contributing to HostSpan
 
-HostSpan is a terminal-first MCP execution gateway. Current package `0.13.3` advertises 12 tools under `hostspan-v3.5`; `v3.3` and `v3.4` describe historical releases, not the current registry. The [architecture map](docs/ARCHITECTURE.md), [agent navigation](AGENTS.md) and source/tests are the current technical references.
+HostSpan is a terminal-first MCP execution gateway. Current package `0.14.0` advertises 12 tools under `hostspan-v3.5`; `v3.3` and `v3.4` describe historical releases, not the current registry. The [architecture map](docs/ARCHITECTURE.md), [agent navigation](AGENTS.md) and source/tests are the current technical references.
 
 Report vulnerabilities privately following [SECURITY.md](SECURITY.md). For public bugs, include the observed and expected result, reproduction steps, OS/runtime, version/build and a sanitized error/request ID **when available**; never paste tokens, private files, raw process output or unreviewed support bundles. Public GitHub issues cover user bugs and features. Internal implementation Tasks are tracked by the workspace repoctl records, not by a second GitHub Task issue template.
 

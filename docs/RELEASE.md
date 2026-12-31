@@ -2,6 +2,15 @@
 
 Entries describe versioned behavior. Publication is established by the corresponding Git tag and GitHub Release; notes alone do not prove publication.
 
+## 0.14.0
+
+- Start the Windows desktop daemon reliably after user login: cold logins allow up to 180 seconds for startup, avoid a blocking failure dialog, and retry a daemon that exits before its listen address is ready. A real Windows VM reboot verified automatic Session 1 startup with no failure modal.
+- Discover the live Linux graphical session environment when opening desktop control, so a daemon started before graphical login can request Wayland portal consent instead of reporting an unsupported session. Unresolved sessions still fail closed with diagnostics.
+- Refine the desktop activity indicator with compact `HostSpan: Waiting`, `Ready`, `Viewing`, `Controlling`, `Done`, and `Interrupted` states, and show a nonactivating agent cursor ring at pointer actions.
+- Let a local user interrupt an active desktop session: two Escape presses on macOS or Windows, or `SIGUSR1` to the Linux portal worker. The indicator shows `Interrupted` briefly and the session closes for a fresh consent cycle.
+- The public MCP contract remains `hostspan-v3.5` with 12 tools. Configuration, database, scopes, and CLI exit codes are unchanged.
+- Known limits: physical double-Escape was not exercised on real Windows/macOS hardware; Wayland global Escape is not implemented (only the Linux worker `SIGUSR1` hook); OS-level mouse/keyboard takeover detection is not implemented.
+
 ## 0.13.3
 
 - Ignore a previous boot’s daemon PID file when the OS has reassigned the number to another process. Keep shutdown tied to the authenticated control channel.

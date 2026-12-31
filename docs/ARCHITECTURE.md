@@ -1,6 +1,6 @@
 # HostSpan implementation architecture
 
-This is the **current 0.13.3 / `hostspan-v3.5` source map**, not an aspirational framework. The MCP registry has 12 named tools. [`src/version.ts`](../src/version.ts) and [`src/mcp/registry.ts`](../src/mcp/registry.ts) define the shipped version, schemas and hash. [MCP v4](MCP_V4_DESIGN.md) is an unshipped proposal.
+This is the **current 0.14.0 / `hostspan-v3.5` source map**, not an aspirational framework. The MCP registry has 12 named tools. [`src/version.ts`](../src/version.ts) and [`src/mcp/registry.ts`](../src/mcp/registry.ts) define the shipped version, schemas and hash. [MCP v4](MCP_V4_DESIGN.md) is an unshipped proposal.
 
 ## Responsibility and dependency direction
 

@@ -5,7 +5,7 @@
 [![CI](https://github.com/huhumanmaninganingansalamlam/hostspan/actions/workflows/ci.yml/badge.svg)](https://github.com/huhumanmaninganingansalamlam/hostspan/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-HostSpan is a terminal-first Model Context Protocol (MCP) gateway for approved local files, durable processes, interactive PTYs, and **explicitly consented** desktop control. Version **0.13.3** exposes the 12-tool `hostspan-v3.5` contract with stable persistent `target_id` values.
+HostSpan is a terminal-first Model Context Protocol (MCP) gateway for approved local files, durable processes, interactive PTYs, and **explicitly consented** desktop control. Version **0.14.0** exposes the 12-tool `hostspan-v3.5` contract with stable persistent `target_id` values.
 
 **Native execution is not sandboxed.** Commands run with the HostSpan operating-system user's authority. File targets, command policy, scoped credentials, and GUI permissions are separate security boundaries; see the [security model](docs/SECURITY.md).
 
