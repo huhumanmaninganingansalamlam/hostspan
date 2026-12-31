@@ -81,7 +81,9 @@ export function shouldStartLoginDaemon(platform: NodeJS.Platform, loginLaunch: b
 }
 
 export function desktopDaemonStartupTimeoutMs(platform: NodeJS.Platform, loginLaunch: boolean): number {
-  return platform === "darwin" && loginLaunch ? 180_000 : 5_000;
+  // Cold Windows/macOS login launches can take far longer than an interactive
+  // Start click; keep the background start bounded without showing a false failure.
+  return loginLaunch && (platform === "darwin" || platform === "win32") ? 180_000 : 5_000;
 }
 
 /** Refresh live dashboards promptly, but do not poll an idle tray every two seconds. */

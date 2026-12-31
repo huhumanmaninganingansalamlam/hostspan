@@ -28,7 +28,7 @@ const PermissionEvent = z
 		permission: z.enum(["screen_recording", "accessibility"]),
 	})
 	.strict();
-const ClosedEvent = z.object({ event: z.literal("closed") }).strict();
+const ClosedEvent = z.object({ event: z.literal("closed"), reason: z.enum(["local_interrupt"]).optional() }).strict();
 const ResultReply = z
 	.object({ id: RequestId, result: DesktopWorkerResultSchema })
 	.strict();
@@ -64,7 +64,7 @@ export type DesktopWorkerReply =
 			kind: "permission_required";
 			permission: "screen_recording" | "accessibility";
 	  }
-	| { kind: "closed" }
+	| { kind: "closed"; reason?: "local_interrupt" }
 	| { kind: "result"; id: string; result: DesktopWorkerResult }
 	| {
 			kind: "error";
@@ -90,7 +90,7 @@ export function parseDesktopWorkerReply(
 	const reply = parsed.data;
 	if ("event" in reply) {
 		return reply.event === "closed"
-			? { kind: "closed" }
+			? { kind: "closed", ...(reply.reason ? { reason: reply.reason } : {}) }
 			: { kind: "permission_required", permission: reply.permission };
 	}
 	if ("error" in reply)

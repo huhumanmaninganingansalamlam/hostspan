@@ -1,6 +1,6 @@
 {
   "name": "hostspan",
-  "version": "0.13.3",
+  "version": "0.14.0",
   "productName": "HostSpan",
   "desktopName": "HostSpan",
   "description": "Terminal-first MCP execution gateway for approved local targets",
@@ -96,5 +96,5 @@
     "typescript": "5.9.3",
     "vitest": "4.1.12"
   },
-  "packageManager": "pnpm@12.4.2"
+  "packageManager": "pnpm@12.10.0"
 }

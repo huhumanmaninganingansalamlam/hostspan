@@ -7,6 +7,7 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
+import { resolveLinuxDesktopEnvironment, type LinuxDesktopSessionResolution } from "./linux-session.js";
 import { HostSpanError } from "../errors.js";
 import type { OperationsStore } from "../operations/store.js";
 
@@ -15,7 +16,12 @@ export function desktopBackend(): "wayland-portal" | "native" {
 }
 
 export function supportedDesktopSession(backend = desktopBackend()): boolean {
-  return backend === desktopBackend() && (backend === "native" || (process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland"));
+  if (backend !== desktopBackend()) return false;
+  if (backend === "native") return true;
+  if (process.platform !== "linux") return false;
+  if (process.env.XDG_SESSION_TYPE === "x11") return false;
+  if (process.env.XDG_SESSION_TYPE === "wayland") return true;
+  return resolveLinuxDesktopEnvironment(process.env).supported;
 }
 
 /** One interactive desktop has one pointer/focus; requests never overlap. */
@@ -36,8 +42,14 @@ export class PortalDesktop {
   private nextScreenPermissionCheck = 0;
   private sessionCreatedAt: string | undefined;
   private activity: "viewing" | "controlling" | undefined;
+  private workerEnv: NodeJS.ProcessEnv | undefined;
 
-  constructor(private readonly operations: OperationsStore, private readonly backend = desktopBackend()) {}
+  constructor(
+    private readonly operations: OperationsStore,
+    private readonly backend = desktopBackend(),
+    private readonly resolveSessionEnvironment: (baseEnv: NodeJS.ProcessEnv) => LinuxDesktopSessionResolution =
+      (baseEnv) => resolveLinuxDesktopEnvironment(baseEnv),
+  ) {}
 
   private desktopTarget(): DesktopTargetMetadata {
     // The portal selects a monitor, not an application window or filesystem target.
@@ -72,10 +84,27 @@ export class PortalDesktop {
 
   private start(screenRecordingAlreadyRequested: boolean): void {
     if (this.child) return;
-    if (!supportedDesktopSession(this.backend)) {
-      throw new HostSpanError("POLICY_UNENFORCEABLE", this.backend === "wayland-portal"
-        ? "This desktop backend requires a logged-in Linux Wayland session."
-        : "Native desktop control requires macOS or Windows.");
+    this.workerEnv = undefined;
+    if (this.backend === "wayland-portal" && process.platform === "linux") {
+      const resolution = this.resolveSessionEnvironment(process.env);
+      this.workerEnv = resolution.env;
+      if (!resolution.supported) {
+        const missing = resolution.diagnostics.missing.join(", ");
+        throw new HostSpanError(
+          "POLICY_UNENFORCEABLE",
+          "This desktop backend requires a logged-in Linux Wayland session. " +
+            (resolution.diagnostics.systemd_error
+              ? "The user session environment could not be discovered; start HostSpan from the graphical login or keep the systemd user manager available."
+              : missing
+                ? `The login session environment is missing ${missing}.`
+                : "Start HostSpan from the graphical login session."),
+          false,
+          { reason: "linux_session_environment_unavailable", diagnostics: resolution.diagnostics },
+        );
+      }
+    } else if (!supportedDesktopSession(this.backend)) {
+      throw new HostSpanError("POLICY_UNENFORCEABLE",
+        "Native desktop control requires macOS or Windows.");
     }
     const asset = this.backend === "wayland-portal" ? "portal-worker.py"
       : process.platform === "darwin" ? "native-macos" : "native-windows.ps1";
@@ -89,6 +118,7 @@ export class PortalDesktop {
       : ["-NoProfile", "-Sta", "-File", helper];
     const child = spawn(executable, args, {
       stdio: ["pipe", "pipe", "pipe"],
+      ...(this.workerEnv ? { env: this.workerEnv } : {}),
     });
     this.child = child;
     let buffered = "";
@@ -113,7 +143,10 @@ export class PortalDesktop {
             continue;
           }
           if (reply.kind === "closed") {
-            this.fail(new Error("Desktop sharing ended."));
+            this.fail(reply.reason === "local_interrupt"
+              ? new HostSpanError("INTERNAL_ERROR", "Desktop session was interrupted locally.", false,
+                { reason: "desktop_interrupted" })
+              : new Error("Desktop sharing ended."));
             return;
           }
           const pending = this.pending.get(reply.id);

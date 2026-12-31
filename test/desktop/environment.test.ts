@@ -111,11 +111,12 @@ describe("desktop environment", () => {
     expect(isDesktopLoginLaunch("darwin", ["HostSpan", "--hostspan-login"], false)).toBe(false);
   });
 
-  it("allows a bounded macOS login grace without changing manual start or other OS startup", () => {
+  it("allows a bounded macOS/Windows login grace without changing manual start or Linux service startup", () => {
     expect(desktopDaemonStartupTimeoutMs("darwin", true)).toBe(180_000);
     expect(desktopDaemonStartupTimeoutMs("darwin", false)).toBe(5_000);
     expect(desktopDaemonStartupTimeoutMs("linux", true)).toBe(5_000);
-    expect(desktopDaemonStartupTimeoutMs("win32", true)).toBe(5_000);
+    expect(desktopDaemonStartupTimeoutMs("win32", true)).toBe(180_000);
+    expect(desktopDaemonStartupTimeoutMs("win32", false)).toBe(5_000);
   });
 
   it("uses a slower idle tray refresh without slowing an open dashboard", () => {
