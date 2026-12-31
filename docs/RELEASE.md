@@ -6,7 +6,7 @@ Entries describe versioned behavior. Publication is established by the correspon
 
 - Start the Windows desktop daemon reliably after user login: cold logins allow up to 180 seconds for startup, avoid a blocking failure dialog, and retry a daemon that exits before its listen address is ready. A real Windows VM reboot verified automatic Session 1 startup with no failure modal.
 - Discover the live Linux graphical session environment when opening desktop control, so a daemon started before graphical login can request Wayland portal consent instead of reporting an unsupported session. Unresolved sessions still fail closed with diagnostics.
-- Refine the desktop activity indicator with compact `HostSpan: Waiting`, `Ready`, `Viewing`, `Controlling`, `Done`, and `Interrupted` states, and show a nonactivating agent cursor ring at pointer actions.
+- Refine the desktop activity indicator with compact `HostSpan: Waiting`, `Ready`, `Viewing`, `Controlling`, `Done`, and `Interrupted` states, and show a nonactivating agent cursor ring at pointer actions. The cursor ring is visual feedback only; a pointer-capture or ring failure never turns already-dispatched input into an error.
 - Let a local user interrupt an active desktop session: two Escape presses on macOS or Windows, or `SIGUSR1` to the Linux portal worker. The indicator shows `Interrupted` briefly and the session closes for a fresh consent cycle.
 - The public MCP contract remains `hostspan-v3.5` with 12 tools. Configuration, database, scopes, and CLI exit codes are unchanged.
 - Refresh test and packaging dependencies to patched releases (including `vite`, `glob`, `minimatch`, `tar`, `js-yaml`, `semver`, `hono`, and pnpm 12.10.0); `pnpm audit:all` reports no known vulnerabilities.

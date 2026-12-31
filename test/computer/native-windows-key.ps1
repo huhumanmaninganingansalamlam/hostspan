@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $tokens=$null; $errors=$null
 $source=Join-Path $PSScriptRoot '../../src/computer/native-windows.ps1'
 $sourceText=[System.IO.File]::ReadAllText((Resolve-Path $source))
-foreach ($expected in @('HostSpan: Ready','HostSpan: Viewing','HostSpan: Controlling','HostSpan: Done','HostSpan: Interrupted','HostSpanActivityState.Viewing','HostSpanActivityState.Controlling','HostSpanActivityState.Interrupted','HostSpanStateIcon','SystemColors.Window','SystemInformation.HighContrast','AccessibleRole.Graphic','new Rectangle(area.Right - 248, area.Top + 8, 236, 34)','RoundedRectangle','MinimumControllingVisibilityMilliseconds = 250','Thread]::Sleep($MinimumControllingVisibilityMilliseconds)','HostSpanInterrupt')) {
+foreach ($expected in @('HostSpan: Ready','HostSpan: Viewing','HostSpan: Controlling','HostSpan: Done','HostSpan: Interrupted','HostSpanActivityState.Viewing','HostSpanActivityState.Controlling','HostSpanActivityState.Interrupted','HostSpanStateIcon','SystemColors.Window','SystemInformation.HighContrast','AccessibleRole.Graphic','new Rectangle(area.Right - 248, area.Top + 8, 236, 34)','RoundedRectangle','MinimumControllingVisibilityMilliseconds = 250','Thread]::Sleep($MinimumControllingVisibilityMilliseconds)','HostSpanInterrupt','GetPointerPosition')) {
     if (-not $sourceText.Contains($expected)) { throw "Missing indicator contract: $expected" }
 }
 foreach ($forbidden in @('SESSION OPEN','IN USE - Agent','Screen access available','Computer access','Screen access is on','statusPhase','statusMarker','heading.Text = "HOSTSPAN"','return "INPUT"','FromArgb(23, 33, 47)','FillRectangle(accent')) {
@@ -30,12 +30,16 @@ public enum HostSpanActivityState { Ready, Viewing, Controlling, Completed, Inte
 public static class HostSpanActivity {
     public static readonly List<string> Events = new List<string>();
     public static bool FailNextOpen;
+    public static bool FailNextCursor;
     public static void SetState(HostSpanActivityState state) {
         Events.Add(state.ToString().ToLowerInvariant());
         if (state == HostSpanActivityState.Ready && FailNextOpen) { FailNextOpen = false; throw new InvalidOperationException("badge-unavailable"); }
     }
     public static void HideIndicator() { Events.Add("hide"); }
-    public static void ShowCursorAt(int x, int y) { Events.Add("cursor"); }
+    public static void ShowCursorAt(int x, int y) {
+        Events.Add("cursor:" + x + "," + y);
+        if (FailNextCursor) { FailNextCursor = false; throw new InvalidOperationException("cursor-unavailable"); }
+    }
 }
 public static class HostSpanInterrupt {
     public static void Start() { }
@@ -43,6 +47,11 @@ public static class HostSpanInterrupt {
 }
 '@
 . ([scriptblock]::Create($dispatch.Extent.Text))
+$script:FailNextPointerPosition=$false
+function GetPointerPosition {
+    if ($script:FailNextPointerPosition) { $script:FailNextPointerPosition=$false; throw 'pointer-unavailable' }
+    return [pscustomobject]@{ X = 17; Y = 23 }
+}
 function AssertInteractiveDesktop { }  # Recorder bypasses live OS checks; policy is tested below.
 $opened=$true
 function CheckChord($key,$modifiers,$expected) {
@@ -53,6 +62,15 @@ function CheckChord($key,$modifiers,$expected) {
 CheckChord 'KeyE' @('Meta') 'key:91:down,scan:18:down,scan:18:up,key:91:up'
 CheckChord 'Tab' @('Alt') 'key:18:down,key:9:down,key:9:up,key:18:up'
 CheckChord 'KeyR' @('Shift') 'scan:42:down,scan:19:down,scan:19:up,scan:42:up'
+[HostSpanActivity]::Events.Clear()
+$null=Dispatch ([pscustomobject]@{action='key';key='KeyE';modifiers=@()})
+if (([HostSpanActivity]::Events -join ',') -cne 'cursor:17,23') { throw "Input did not update the cursor ring: $([HostSpanActivity]::Events -join ',')" }
+$script:FailNextPointerPosition=$true
+$result=Dispatch ([pscustomobject]@{action='key';key='KeyE';modifiers=@()})
+if (-not $result.dispatched) { throw 'Pointer position failure broke input dispatch' }
+[HostSpanActivity]::FailNextCursor=$true
+$result=Dispatch ([pscustomobject]@{action='key';key='KeyE';modifiers=@()})
+if (-not $result.dispatched) { throw 'Cursor ring failure broke input dispatch' }
 foreach ($fail in @('key:91:down','scan:18:down','scan:18:up','key:91:up','key:18:up')) {
     [HostSpanInput]::Events.Clear(); [HostSpanInput]::FailOn=$fail
     $caught=$false

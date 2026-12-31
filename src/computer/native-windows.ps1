@@ -400,6 +400,10 @@ function AssertInteractiveDesktop {
     }
 }
 
+function GetPointerPosition {
+    return [System.Windows.Forms.Cursor]::Position
+}
+
 function Geometry {
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen
     return @{ backend='windows-native'; display_id=$screen.DeviceName; coordinate_width=$screen.Bounds.Width;
@@ -510,8 +514,12 @@ function Dispatch($command) {
         default { throw 'Unsupported desktop action' }
     }
     if ($action -notin @('move','click')) {
-        $pointerPosition=[System.Windows.Forms.Cursor]::Position
-        [HostSpanActivity]::ShowCursorAt($pointerPosition.X,$pointerPosition.Y)
+        try {
+            $pointerPosition=GetPointerPosition
+            [HostSpanActivity]::ShowCursorAt($pointerPosition.X,$pointerPosition.Y)
+        } catch {
+            # Input is already dispatched; the cursor ring is visual feedback only.
+        }
     }
     return @{dispatched=$true}
 }
